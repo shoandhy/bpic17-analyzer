@@ -1,0 +1,243 @@
+"""Panel Evaluasi Kualitas Model: F11 (Soundness) & F12 (4 Dimensi Kualitas).
+
+Pemilik: Anggota D (feat/t2-d-evaluasi).
+Menjalankan ``analyses.model_evaluation.evaluate_model`` di background lewat ``app.worker``.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Optional
+
+import pandas as pd
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import (
+    QFrame,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QTextEdit,
+    QVBoxLayout,
+)
+
+from analyses.model_evaluation import ModelEvaluationResult, evaluate_model
+from app.panels.base import BasePanel
+from app.worker import run_in_background
+
+
+class _MetricCard(QFrame):
+    """Kartu tampilan satu metrik kualitas model (nilai atau N/A + penyebab)."""
+
+    def __init__(self, title: str, parent=None) -> None:
+        super().__init__(parent)
+        self.setFrameShape(QFrame.Shape.StyledPanel)
+        self.setFrameShadow(QFrame.Shadow.Raised)
+
+        self.lbl_title = QLabel(f"<b>{title}</b>")
+        self.lbl_value = QLabel("—")
+        self.lbl_value.setStyleSheet("font-size: 16px; font-weight: bold;")
+        self.lbl_note = QLabel("")
+        self.lbl_note.setWordWrap(True)
+        self.lbl_note.setStyleSheet("color: palette(mid); font-size: 11px;")
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 8, 10, 8)
+        lay.addWidget(self.lbl_title)
+        lay.addWidget(self.lbl_value)
+        lay.addWidget(self.lbl_note, 1)
+
+    def set_value(self, text: str, note: str = "") -> None:
+        self.lbl_value.setText(text)
+        self.lbl_note.setText(note)
+
+
+class EvaluationPanel(BasePanel):
+    """Panel F11 (Correctness/Soundness) & F12 (4 Dimensi Kualitas Model). Pemilik: Anggota D."""
+
+    title = "Evaluasi Model"
+
+    #: Dipancarkan saat evaluasi selesai (membawa ``ModelEvaluationResult``).
+    evaluation_ready = Signal(object)
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._df: Optional[pd.DataFrame] = None
+        self._durations: Optional[pd.Series] = None
+        self._net: Any = None
+        self._im: Any = None
+        self._fm: Any = None
+        self._model_name: str = ""
+        self._last_result: Optional[ModelEvaluationResult] = None
+        self._running = False
+        self._build_ui()
+
+    def _build_ui(self) -> None:
+        header = QLabel(
+            "<h3>F11 &amp; F12 — Evaluasi Correctness (Soundness) &amp; Kualitas Model</h3>"
+            "<p>Mengukur Soundness, Fitness (<code>log_fitness</code>), Precision, Generalization, "
+            "dan Simplicity menggunakan fungsi bawaan PM4Py parameter default.</p>"
+        )
+        header.setWordWrap(True)
+
+        self.lbl_model_info = QLabel("Model aktif: belum ada model Petri net.")
+        self.lbl_pm4py = QLabel("Versi PM4Py: —")
+        self.lbl_pm4py.setStyleSheet("color: palette(mid);")
+
+        self.btn_evaluate = QPushButton("Jalankan Evaluasi Model")
+        self.btn_evaluate.setEnabled(False)
+        self.btn_evaluate.clicked.connect(self.run_evaluation)
+
+        self.lbl_status = QLabel("Muat event log dan model Petri net terlebih dahulu.")
+        self.lbl_status.setStyleSheet("color: palette(mid);")
+
+        top_bar = QHBoxLayout()
+        info_col = QVBoxLayout()
+        info_col.addWidget(self.lbl_model_info)
+        info_col.addWidget(self.lbl_pm4py)
+        top_bar.addLayout(info_col, 1)
+        top_bar.addWidget(self.btn_evaluate)
+
+        # F11 — Soundness
+        sound_box = QGroupBox("F11 · Correctness (Soundness)")
+        sound_lay = QVBoxLayout(sound_box)
+        self.lbl_soundness = QLabel("Status: —")
+        self.lbl_soundness.setStyleSheet("font-size: 14px; font-weight: bold;")
+        self.txt_diagnostics = QTextEdit()
+        self.txt_diagnostics.setReadOnly(True)
+        self.txt_diagnostics.setMaximumHeight(110)
+        self.txt_diagnostics.setPlaceholderText("Diagnostik soundness / penyebab N/A akan tampil di sini.")
+        sound_lay.addWidget(self.lbl_soundness)
+        sound_lay.addWidget(self.txt_diagnostics)
+
+        # F12 — 4 Dimensi Kualitas Model
+        quality_box = QGroupBox("F12 · Empat Dimensi Kualitas Model")
+        grid = QGridLayout(quality_box)
+        self.card_fitness = _MetricCard("Fitness (log_fitness)")
+        self.card_precision = _MetricCard("Precision")
+        self.card_generalization = _MetricCard("Generalization")
+        self.card_simplicity = _MetricCard("Simplicity")
+        grid.addWidget(self.card_fitness, 0, 0)
+        grid.addWidget(self.card_precision, 0, 1)
+        grid.addWidget(self.card_generalization, 1, 0)
+        grid.addWidget(self.card_simplicity, 1, 1)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(header)
+        layout.addLayout(top_bar)
+        layout.addWidget(self.lbl_status)
+        layout.addWidget(sound_box)
+        layout.addWidget(quality_box, 1)
+
+    # --- Kontrak BasePanel ---------------------------------------------------------------
+    def set_log(self, df: pd.DataFrame, durations: pd.Series) -> None:
+        self._df = df
+        self._durations = durations
+        self.reset()
+        self._update_ready_state()
+
+    def set_model(self, net: Any, im: Any, fm: Any, model_name: str = "") -> None:
+        """Terima model Petri net hasil discovery (F09) untuk dievaluasi."""
+        self._net = net
+        self._im = im
+        self._fm = fm
+        self._model_name = model_name or "Petri Net"
+        self.lbl_model_info.setText(f"Model aktif: <b>{self._model_name}</b>")
+        self.reset()
+        self._update_ready_state()
+
+    def reset(self) -> None:
+        self._last_result = None
+        self.lbl_soundness.setText("Status: —")
+        self.txt_diagnostics.clear()
+        self.lbl_pm4py.setText("Versi PM4Py: —")
+        for card in (
+            self.card_fitness,
+            self.card_precision,
+            self.card_generalization,
+            self.card_simplicity,
+        ):
+            card.set_value("—", "")
+
+    def last_result(self) -> Optional[ModelEvaluationResult]:
+        return self._last_result
+
+    def _update_ready_state(self) -> None:
+        ready = (
+            self._df is not None
+            and not self._df.empty
+            and self._net is not None
+            and not self._running
+        )
+        self.btn_evaluate.setEnabled(ready)
+        if ready:
+            self.lbl_status.setText("Siap menjalankan evaluasi F11 & F12.")
+        elif self._df is None or self._df.empty:
+            self.lbl_status.setText("Belum ada event log dimuat.")
+        elif self._net is None:
+            self.lbl_status.setText("Belum ada model Petri net dari Process Discovery.")
+
+    # --- Eksekusi background -------------------------------------------------------------
+    def run_evaluation(self) -> None:
+        if self._df is None or self._net is None or self._running:
+            return
+        self._running = True
+        self.reset()  # jangan tampilkan hasil lama saat menjalankan evaluasi baru
+        self.btn_evaluate.setEnabled(False)
+        self.lbl_status.setText(f"Mengevaluasi model {self._model_name}…")
+        run_in_background(
+            evaluate_model,
+            self._df,
+            self._net,
+            self._im,
+            self._fm,
+            self._model_name,
+            on_finished=self._on_finished,
+            on_error=self._on_error,
+        )
+
+    def _on_finished(self, result: ModelEvaluationResult) -> None:
+        self._running = False
+        self._last_result = result
+        self.lbl_pm4py.setText(f"Versi PM4Py: {result.pm4py_version}")
+
+        snd = result.soundness
+        self.lbl_soundness.setText(f"Status: {snd.status}")
+        if snd.error:
+            self.txt_diagnostics.setPlainText(f"Gagal memeriksa soundness:\n{snd.error}")
+        elif snd.diagnostics:
+            self.txt_diagnostics.setPlainText(snd.diagnostics)
+        else:
+            self.txt_diagnostics.setPlainText("Tidak ada catatan diagnostik tambahan.")
+
+        self.card_fitness.set_value(
+            result.fitness.display_value,
+            result.fitness.error or "Token-based replay (log_fitness)",
+        )
+        self.card_precision.set_value(
+            result.precision.display_value,
+            result.precision.error or "Token-based replay precision",
+        )
+        self.card_generalization.set_value(
+            result.generalization.display_value,
+            result.generalization.error or "Token-based replay generalization",
+        )
+        self.card_simplicity.set_value(
+            result.simplicity.display_value,
+            result.simplicity.error or "Petri net simplicity (default)",
+        )
+
+        self.lbl_status.setText(f"Evaluasi selesai untuk {result.model_name}.")
+        self._update_ready_state()
+        self.evaluation_ready.emit(result)
+
+    def _on_error(self, message: str, details: str) -> None:
+        self._running = False
+        self.reset()
+        self.lbl_status.setText(f"Evaluasi gagal: {message}")
+        self._update_ready_state()
+        box = QMessageBox(QMessageBox.Icon.Critical, "Error Evaluasi Model", message, parent=self)
+        if details:
+            box.setDetailedText(details)
+        box.exec()
