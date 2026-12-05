@@ -39,16 +39,16 @@ class AboutDialog(QDialog):
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Tentang Aplikasi — BPIC17 Event Log Analyzer")
-        self.setMinimumWidth(420)
+        self.setWindowTitle("Tentang Aplikasi — Process Mining & Event Log Analyzer")
+        self.setMinimumWidth(440)
 
         versions = _get_versions()
 
-        title = QLabel("BPIC17 Event Log Analyzer")
+        title = QLabel("Process Mining & Event Log Analyzer")
         title.setStyleSheet(f"color: {INK}; font-size: 20px; font-weight: 600;")
         desc = QLabel(
-            "Aplikasi desktop analisis event log BPIC 2017 berbasis Python, PM4Py, "
-            "pandas, dan PySide6."
+            "Aplikasi desktop analisis event log XES general-purpose (BPIC 2017, "
+            "Sepsis Cases, dan event log XES umum) berbasis Python, PM4Py, pandas, dan PySide6."
         )
         desc.setStyleSheet(f"color: {SLATE}; font-size: 13px;")
         desc.setWordWrap(True)

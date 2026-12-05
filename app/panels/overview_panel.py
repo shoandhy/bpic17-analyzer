@@ -171,9 +171,11 @@ class OverviewPanel(BasePanel):
             f"<span style='color:{SLATE};font-size:12px;'>Total Case</span><br>"
             f"<span style='font-size:20px;font-weight:600;'>{ov['total_cases']:,}</span>"
         )
+        n_activities = len(ov["activity_freq"])
         self.lbl_events.setText(
             f"<span style='color:{SLATE};font-size:12px;'>Total Event</span><br>"
-            f"<span style='font-size:20px;font-weight:600;'>{ov['total_events']:,}</span>"
+            f"<span style='font-size:20px;font-weight:600;'>{ov['total_events']:,}</span><br>"
+            f"<span style='color:{SLATE};font-size:11px;'>{n_activities:,} aktivitas unik</span>"
         )
 
         if ov["min_timestamp"] is not None and ov["max_timestamp"] is not None:
@@ -187,9 +189,18 @@ class OverviewPanel(BasePanel):
             self.lbl_range.setText("Rentang Waktu:\n-")
 
         if ov["mean_cycle_days"] is not None:
+            med = ov.get("median_cycle_days")
+            mx = ov.get("max_cycle_days")
+            sub = (
+                f"<br><span style='color:{SLATE};font-size:11px;'>"
+                f"Median: {med:.3f} · Maks: {mx:.3f} hari</span>"
+                if med is not None and mx is not None
+                else ""
+            )
             self.lbl_mean_cycle.setText(
                 f"<span style='color:{SLATE};font-size:12px;'>Mean Cycle Time</span><br>"
                 f"<span style='font-size:20px;font-weight:600;'>{ov['mean_cycle_days']:.3f} hari</span>"
+                f"{sub}"
             )
         else:
             self.lbl_mean_cycle.setText("Mean Cycle Time:\n-")

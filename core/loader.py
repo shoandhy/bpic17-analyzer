@@ -1,6 +1,6 @@
-"""Pemuatan XES BPIC17 -> DataFrame kanonik.
+"""Pemuatan XES general-purpose (BPIC17, Sepsis Cases, dan XES umum) -> DataFrame kanonik.
 
-Pemilik: Anggota A (feat/a-loader). Fitur F01.
+Pemilik: Anggota A (feat/a-loader & feat/t2-a-revisi-loader). Fitur F01 & F08.
 
 =====================================================================
 KONTRAK DATAFRAME KANONIK (berlaku untuk SEMUA modul; ubah hanya lewat
@@ -41,9 +41,9 @@ Aturan tambahan:
     * Jangan mengganti/menormalkan ejaan nama aktivitas; analisis yang harus mencocokkan
       ejaan asli.
 
-TODO(A): periksa ejaan asli nama aktivitas dan nilai lifecycle di BPIC17 (mis.
-"W_Assess potential fraud" vs "W_Assess Potential Fraud"; "complete" vs "COMPLETE")
-lalu bagikan daftarnya ke kelompok.
+Catatan desain general-purpose:
+    * Loader tidak melakukan hardcode nama file, nama aktivitas, maupun atribut domain
+      tertentu; seluruh atribut XES asli dicatat di ``LoadedLog.attributes``.
 """
 
 from __future__ import annotations
@@ -108,17 +108,26 @@ def validate(df_raw: pd.DataFrame) -> tuple[list[str], list[str]]:
     if df_raw["case:concept:name"].isna().any():
         n_na = int(df_raw["case:concept:name"].isna().sum())
         errors.append(f"Terdapat {n_na} event tanpa Case ID (case:concept:name kosong).")
+    elif df_raw["case:concept:name"].astype(str).str.strip().eq("").any():
+        n_empty = int(df_raw["case:concept:name"].astype(str).str.strip().eq("").sum())
+        errors.append(f"Terdapat {n_empty} event dengan Case ID (case:concept:name) kosong.")
 
     if df_raw["concept:name"].isna().any():
         n_na = int(df_raw["concept:name"].isna().sum())
         errors.append(f"Terdapat {n_na} event tanpa nama aktivitas (concept:name kosong).")
+    elif df_raw["concept:name"].astype(str).str.strip().eq("").any():
+        n_empty = int(df_raw["concept:name"].astype(str).str.strip().eq("").sum())
+        errors.append(f"Terdapat {n_empty} event dengan nama aktivitas (concept:name) kosong.")
 
     if df_raw["time:timestamp"].isna().any():
         n_na = int(df_raw["time:timestamp"].isna().sum())
         errors.append(f"Terdapat {n_na} event tanpa timestamp (time:timestamp kosong).")
     else:
         try:
-            pd.to_datetime(df_raw["time:timestamp"], utc=True, errors="raise")
+            parsed_ts = pd.to_datetime(df_raw["time:timestamp"], utc=True, errors="raise")
+            if parsed_ts.isna().any():
+                n_nat = int(parsed_ts.isna().sum())
+                errors.append(f"Terdapat {n_nat} event dengan timestamp tidak valid (NaT).")
         except Exception as exc:
             errors.append(f"Format time:timestamp tidak dapat dikonversi ke UTC: {exc}")
 
@@ -155,7 +164,8 @@ def to_canonical(raw: pd.DataFrame) -> pd.DataFrame:
 
     if "lifecycle:transition" in raw.columns:
         lc_raw = raw["lifecycle:transition"]
-        lc_str = lc_raw.astype("string").str.lower()
+        lc_str = lc_raw.astype("string").str.strip().str.lower()
+        lc_str = lc_str.mask(lc_str == "", pd.NA)
         lifecycle = pd.Series(
             np.where(lc_str.isna(), None, lc_str.astype(object)),
             dtype="object",
@@ -203,6 +213,8 @@ def load_xes(
     p = Path(path)
     if not p.exists() or not p.is_file():
         raise LogValidationError(f"File XES tidak ditemukan: {p}")
+    if p.stat().st_size == 0:
+        raise LogValidationError(f"File XES '{p.name}' rusak atau kosong (0 byte).")
 
     _emit_progress(progress, 10, f"Membaca {p.name} dengan PM4Py…")
     try:
