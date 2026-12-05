@@ -64,9 +64,9 @@ APP_TITLE = "BPIC17 Event Log Analyzer"
 PANEL_SPECS: list[tuple[str, str, str, str]] = [
     ("app.panels.dataset_panel", "DatasetPanel", "Impor Dataset", "A"),
     ("app.panels.overview_panel", "OverviewPanel", "Ringkasan Log", "A"),
-    ("app.panels.ex117_panel", "Ex117Panel", "11.7 · Status Aplikasi", "B"),
-    ("app.panels.ex1115_1118_panel", "Ex1115_1118Panel", "11.15 & 11.18 · Cek Fraud Berulang", "C"),
-    ("app.panels.ex1122_panel", "Ex1122Panel", "11.22 · Batal lalu Diterima", "D"),
+    ("app.panels.ex117_panel", "Ex117Panel", "Status Aplikasi", "B"),
+    ("app.panels.ex1115_1118_panel", "Ex1115_1118Panel", "Cek Fraud Berulang", "C"),
+    ("app.panels.ex1122_panel", "Ex1122Panel", "Batal lalu Diterima", "D"),
 ]
 
 #: Modul analisis dalam urutan "Jalankan semua".
@@ -75,9 +75,9 @@ ANALYSIS_MODULES: list[str] = [
 ]
 
 STAGE2_PANEL_SPECS: list[tuple[str, str, str, str]] = [
-    ("app.panels.discovery_panel", "DiscoveryPanel", "Tahap 2 · Process Discovery", "B"),
-    ("app.panels.petri_net_panel", "PetriNetVizPanel", "Tahap 2 · Visualisasi Petri Net", "C"),
-    ("app.panels.evaluation_panel", "EvaluationPanel", "Tahap 2 · Evaluasi Model", "D"),
+    ("app.panels.discovery_panel", "DiscoveryPanel", "Process Discovery", "B"),
+    ("app.panels.petrinet_viz_panel", "PetriNetVizPanel", "Visualisasi Petri Net", "C"),
+    ("app.panels.evaluation_panel", "EvaluationPanel", "Evaluasi Model", "D"),
 ]
 
 
@@ -209,6 +209,15 @@ class MainWindow(QMainWindow):
         for modname, clsname, title, owner in PANEL_SPECS:
             self._add_page(self._make_panel(modname, clsname, title, owner), title)
 
+        for modname, clsname, title, owner in STAGE2_PANEL_SPECS:
+            panel = self._make_panel(modname, clsname, title, owner)
+            self.stage2_panels.append(panel)
+            self._add_page(panel, title)
+            if hasattr(panel, "model_ready"):
+                panel.model_ready.connect(self._on_discovery_ready)
+            if hasattr(panel, "evaluation_ready"):
+                panel.evaluation_ready.connect(self._on_evaluation_ready)
+
         self.explorer = CaseExplorer()
         self._add_page(self.explorer, self.explorer.title)
         self.results_page = self._build_results_page()
@@ -280,23 +289,36 @@ class MainWindow(QMainWindow):
         self.btn_exp_cases.clicked.connect(partial(self.export_dialog, "daftar_case"))
         self.btn_exp_evidence = QPushButton("Simpan evidence CSV…")
         self.btn_exp_evidence.clicked.connect(partial(self.export_dialog, "evidence"))
+        self.btn_exp_eval = QPushButton("Simpan evaluasi CSV…")
+        self.btn_exp_eval.clicked.connect(self.export_evaluation_dialog)
+        self.btn_exp_config = QPushButton("Simpan konfigurasi JSON…")
+        self.btn_exp_config.clicked.connect(lambda: self.export_config_dialog())
 
         row1 = QHBoxLayout()
         for b in (self.btn_rerun, self.btn_open, self.btn_run_all, self.btn_reset):
             row1.addWidget(b)
         row1.addStretch(1)
         row2 = QHBoxLayout()
-        for b in (self.btn_exp_summary, self.btn_exp_cases, self.btn_exp_evidence):
+        for b in (
+            self.btn_exp_summary,
+            self.btn_exp_cases,
+            self.btn_exp_evidence,
+            self.btn_exp_eval,
+            self.btn_exp_config,
+        ):
             row2.addWidget(b)
         row2.addStretch(1)
 
+        title_lbl = QLabel("Hasil Analisis & Ekspor")
+        title_lbl.setStyleSheet("font-size: 20px; font-weight: 700; color: #1d1d1f;")
         info = QLabel("Semua angka dihitung dari log aktif. Klik dua kali baris untuk melihat "
                       "daftar case hasil tersebut di Case Explorer.")
         info.setWordWrap(True)
+        info.setStyleSheet("color: #707070; font-size: 13px;")
         layout = QVBoxLayout(page)
         layout.setContentsMargins(16, 12, 16, 12)
         layout.setSpacing(12)
-        layout.addWidget(QLabel("<h3>Hasil analisis & ekspor</h3>"))
+        layout.addWidget(title_lbl)
         layout.addWidget(info)
         layout.addWidget(self.results_view, 1)
         layout.addLayout(row1)
@@ -365,6 +387,8 @@ class MainWindow(QMainWindow):
         for w in (self.act_reset, self.btn_reset, self.btn_open, self.act_export_all,
                   self.btn_exp_summary, self.btn_exp_cases, self.btn_exp_evidence):
             w.setEnabled(has_results)
+        self.btn_exp_eval.setEnabled(bool(self._evaluation_results))
+        self.btn_exp_config.setEnabled(has_log or has_results or bool(self._evaluation_results))
 
     # ================================================================ Impor log =====
     def open_xes_dialog(self) -> None:
@@ -467,12 +491,38 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Hasil analisis di-reset (log tetap dimuat).", 6000)
 
 
+    def _on_discovery_ready(self, result: Any) -> None:
+        key = str(getattr(result, "algorithm", None) or getattr(result, "model_name", "model"))
+        self.set_discovery_result(key, result)
+
+    def _on_evaluation_ready(self, result: Any) -> None:
+        key = str(getattr(result, "model_name", None) or "model")
+        self.set_evaluation_result(key, result)
+
     def set_discovery_result(self, key: str, result: Any) -> None:
         """Simpan hasil discovery dan teruskan ke panel yang mendukungnya."""
         self._discovery_results[key] = result
+        seen: set[int] = set()
         for panel in self.panels + self.stage2_panels:
+            if id(panel) in seen:
+                continue
+            seen.add(id(panel))
             if hasattr(panel, "set_discovery_result"):
                 self._safe_panel_call(panel, "set_discovery_result", result)
+            elif hasattr(panel, "set_model") and hasattr(result, "net"):
+                model_name = str(
+                    getattr(result, "model_name", None)
+                    or getattr(result, "algorithm", None)
+                    or key
+                )
+                self._safe_panel_call(
+                    panel,
+                    "set_model",
+                    result.net,
+                    getattr(result, "initial_marking", None),
+                    getattr(result, "final_marking", None),
+                    model_name,
+                )
 
     def set_evaluation_result(self, key: str, result: Any) -> None:
         """Simpan hasil evaluasi model dan teruskan ke panel yang mendukungnya."""
@@ -480,6 +530,7 @@ class MainWindow(QMainWindow):
         for panel in self.panels + self.stage2_panels:
             if hasattr(panel, "set_evaluation_result"):
                 self._safe_panel_call(panel, "set_evaluation_result", result)
+        self._update_actions()
 
     def run_background_task(
         self,
@@ -507,6 +558,13 @@ class MainWindow(QMainWindow):
     def _refresh_results(self) -> None:
         results = self.results()
         self.results_model.set_frame(csv_export.summary_frame(results))
+        hdr = self.results_view.horizontalHeader()
+        if self.results_model.columnCount() >= 7:
+            for col in (0, 3, 4, 5, 6):
+                hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+            hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
+            self.results_view.setColumnWidth(1, 210)
+            hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self.results_view.resizeRowsToContents()
         self.explorer.set_results(results)
         self._update_actions()

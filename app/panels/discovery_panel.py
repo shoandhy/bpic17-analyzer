@@ -18,8 +18,8 @@ import pandas as pd
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QComboBox,
-    QFormLayout,
-    QGroupBox,
+    QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QMessageBox,
@@ -57,13 +57,14 @@ class DiscoveryPanel(BasePanel):
 
     # --- UI ------------------------------------------------------------------------------
     def _build_ui(self) -> None:
-        header = QLabel(
-            "<h3>F09 — Process Discovery</h3>"
-            "<p>Menemukan model Petri net dari event log aktif dengan Alpha Miner (parameter "
-            "default) atau Inductive Miner (<code>noise_threshold=0.0</code>). Kedua algoritma "
-            "memakai event log dan urutan event yang sama.</p>"
+        title_lbl = QLabel("Process Discovery")
+        title_lbl.setStyleSheet("font-size: 22px; font-weight: 700; color: #1d1d1f;")
+        subtitle = QLabel(
+            "Menemukan model Petri net dari event log aktif dengan Alpha Miner (parameter "
+            "default) atau Inductive Miner (noise_threshold=0.0) pada event log yang sama."
         )
-        header.setWordWrap(True)
+        subtitle.setWordWrap(True)
+        subtitle.setStyleSheet("color: #707070; font-size: 13px;")
 
         self.cmb_algorithm = QComboBox()
         for key, label in ALGORITHM_LABELS.items():
@@ -72,15 +73,21 @@ class DiscoveryPanel(BasePanel):
         self.spn_cases = QSpinBox()
         self.spn_cases.setRange(0, 10_000_000)
         self.spn_cases.setSpecialValueText("Semua case")
+        self.spn_cases.setMinimumWidth(145)
         self.spn_cases.setToolTip(
             "0 = seluruh log. Isi angka hanya jika seluruh log gagal; subset diambil dari "
             "N case pertama (urut case_id) dan dilabeli jelas."
         )
 
         self.btn_run = QPushButton("Jalankan Discovery")
+        self.btn_run.setProperty("variant", "primary")
         self.btn_run.clicked.connect(self.run_discovery)
 
-        controls = QHBoxLayout()
+        ctrl_card = QFrame()
+        ctrl_card.setProperty("card", True)
+        controls = QHBoxLayout(ctrl_card)
+        controls.setContentsMargins(14, 12, 14, 12)
+        controls.setSpacing(10)
         controls.addWidget(QLabel("Algoritma:"))
         controls.addWidget(self.cmb_algorithm, 1)
         controls.addWidget(QLabel("Batas case:"))
@@ -89,37 +96,56 @@ class DiscoveryPanel(BasePanel):
 
         self.lbl_status = QLabel()
         self.lbl_status.setWordWrap(True)
+        self.lbl_status.setStyleSheet("color: #707070; font-size: 12.5px; padding-left: 2px;")
 
-        meta_box = QGroupBox("Metadata Eksperimen")
-        form = QFormLayout(meta_box)
+        meta_title = QLabel("Metadata Eksperimen")
+        meta_title.setStyleSheet("font-size: 15px; font-weight: 600; color: #1d1d1f; margin-top: 6px;")
+
+        meta_grid = QGridLayout()
+        meta_grid.setSpacing(10)
         self.meta_labels: dict[str, QLabel] = {}
-        for key, text in [
+        meta_specs = [
             ("algorithm", "Algoritma"),
             ("parameters", "Parameter"),
-            ("log", "Event log"),
-            ("n_cases", "Jumlah case"),
-            ("n_events", "Jumlah event"),
-            ("n_activities", "Jumlah aktivitas"),
+            ("log", "Event Log"),
+            ("n_cases", "Jumlah Case"),
+            ("n_events", "Jumlah Event"),
+            ("n_activities", "Jumlah Aktivitas"),
             ("pm4py_version", "Versi PM4Py"),
-            ("discovery_seconds", "Waktu discovery"),
-            ("model_size", "Ukuran Petri net"),
-        ]:
+            ("discovery_seconds", "Waktu Discovery"),
+            ("model_size", "Ukuran Petri Net"),
+        ]
+        for idx, (key, text) in enumerate(meta_specs):
+            card = QFrame()
+            card.setProperty("card", True)
+            c_lay = QVBoxLayout(card)
+            c_lay.setContentsMargins(14, 10, 14, 10)
+            c_lay.setSpacing(4)
+            cap = QLabel(text)
+            cap.setStyleSheet("color: #707070; font-size: 11.5px; font-weight: 500;")
             lbl = QLabel(_EMPTY)
             lbl.setWordWrap(True)
+            lbl.setStyleSheet("color: #1d1d1f; font-size: 14px; font-weight: 600;")
             self.meta_labels[key] = lbl
-            form.addRow(f"{text}:", lbl)
+            c_lay.addWidget(cap)
+            c_lay.addWidget(lbl)
+            meta_grid.addWidget(card, idx // 3, idx % 3)
+
         note = QLabel(
             "Waktu discovery hanya mengukur pemanggilan fungsi discovery PM4Py "
             "(tidak termasuk impor file dan render)."
         )
         note.setWordWrap(True)
-        note.setStyleSheet("color: palette(mid);")
+        note.setStyleSheet("color: #707070; font-size: 11.5px;")
 
         layout = QVBoxLayout(self)
-        layout.addWidget(header)
-        layout.addLayout(controls)
+        layout.setSpacing(10)
+        layout.addWidget(title_lbl)
+        layout.addWidget(subtitle)
+        layout.addWidget(ctrl_card)
         layout.addWidget(self.lbl_status)
-        layout.addWidget(meta_box)
+        layout.addWidget(meta_title)
+        layout.addLayout(meta_grid)
         layout.addWidget(note)
         layout.addStretch(1)
 

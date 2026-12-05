@@ -32,18 +32,20 @@ class _MetricCard(QFrame):
 
     def __init__(self, title: str, parent=None) -> None:
         super().__init__(parent)
-        self.setFrameShape(QFrame.Shape.StyledPanel)
-        self.setFrameShadow(QFrame.Shadow.Raised)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setProperty("card", True)
 
-        self.lbl_title = QLabel(f"<b>{title}</b>")
+        self.lbl_title = QLabel(title)
+        self.lbl_title.setStyleSheet("color: #707070; font-size: 12px; font-weight: 600;")
         self.lbl_value = QLabel("—")
-        self.lbl_value.setStyleSheet("font-size: 16px; font-weight: bold;")
+        self.lbl_value.setStyleSheet("font-size: 22px; font-weight: 700; color: #1d1d1f;")
         self.lbl_note = QLabel("")
         self.lbl_note.setWordWrap(True)
-        self.lbl_note.setStyleSheet("color: palette(mid); font-size: 11px;")
+        self.lbl_note.setStyleSheet("color: #707070; font-size: 11.5px;")
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setContentsMargins(14, 12, 14, 12)
+        lay.setSpacing(4)
         lay.addWidget(self.lbl_title)
         lay.addWidget(self.lbl_value)
         lay.addWidget(self.lbl_note, 1)
@@ -74,23 +76,26 @@ class EvaluationPanel(BasePanel):
         self._build_ui()
 
     def _build_ui(self) -> None:
+        title_lbl = QLabel("Evaluasi Correctness & Kualitas Model")
+        title_lbl.setStyleSheet("font-size: 20px; font-weight: 700; color: #1d1d1f;")
         header = QLabel(
-            "<h3>F11 &amp; F12 — Evaluasi Correctness (Soundness) &amp; Kualitas Model</h3>"
-            "<p>Mengukur Soundness, Fitness (<code>log_fitness</code>), Precision, Generalization, "
-            "dan Simplicity menggunakan fungsi bawaan PM4Py parameter default.</p>"
+            "Mengukur Soundness, Fitness (log_fitness), Precision, Generalization, "
+            "dan Simplicity menggunakan fungsi bawaan PM4Py parameter default."
         )
         header.setWordWrap(True)
+        header.setStyleSheet("color: #707070; font-size: 13px;")
 
         self.lbl_model_info = QLabel("Model aktif: belum ada model Petri net.")
         self.lbl_pm4py = QLabel("Versi PM4Py: —")
-        self.lbl_pm4py.setStyleSheet("color: palette(mid);")
+        self.lbl_pm4py.setStyleSheet("color: #707070;")
 
         self.btn_evaluate = QPushButton("Jalankan Evaluasi Model")
+        self.btn_evaluate.setProperty("variant", "primary")
         self.btn_evaluate.setEnabled(False)
         self.btn_evaluate.clicked.connect(self.run_evaluation)
 
         self.lbl_status = QLabel("Muat event log dan model Petri net terlebih dahulu.")
-        self.lbl_status.setStyleSheet("color: palette(mid);")
+        self.lbl_status.setStyleSheet("color: #707070;")
 
         top_bar = QHBoxLayout()
         info_col = QVBoxLayout()
@@ -99,11 +104,11 @@ class EvaluationPanel(BasePanel):
         top_bar.addLayout(info_col, 1)
         top_bar.addWidget(self.btn_evaluate)
 
-        # F11 — Soundness
-        sound_box = QGroupBox("F11 · Correctness (Soundness)")
+        # Correctness (Soundness)
+        sound_box = QGroupBox("Correctness (Soundness)")
         sound_lay = QVBoxLayout(sound_box)
         self.lbl_soundness = QLabel("Status: —")
-        self.lbl_soundness.setStyleSheet("font-size: 14px; font-weight: bold;")
+        self.lbl_soundness.setStyleSheet("font-size: 15px; font-weight: 700; color: #1d1d1f;")
         self.txt_diagnostics = QTextEdit()
         self.txt_diagnostics.setReadOnly(True)
         self.txt_diagnostics.setMaximumHeight(110)
@@ -111,9 +116,11 @@ class EvaluationPanel(BasePanel):
         sound_lay.addWidget(self.lbl_soundness)
         sound_lay.addWidget(self.txt_diagnostics)
 
-        # F12 — 4 Dimensi Kualitas Model
-        quality_box = QGroupBox("F12 · Empat Dimensi Kualitas Model")
-        grid = QGridLayout(quality_box)
+        # Empat Dimensi Kualitas Model (kartu langsung di atas kanvas, tidak nested)
+        quality_lbl = QLabel("Empat Dimensi Kualitas Model")
+        quality_lbl.setStyleSheet("font-size: 15px; font-weight: 600; color: #1d1d1f; margin-top: 6px;")
+        grid = QGridLayout()
+        grid.setSpacing(12)
         self.card_fitness = _MetricCard("Fitness (log_fitness)")
         self.card_precision = _MetricCard("Precision")
         self.card_generalization = _MetricCard("Generalization")
@@ -124,11 +131,13 @@ class EvaluationPanel(BasePanel):
         grid.addWidget(self.card_simplicity, 1, 1)
 
         layout = QVBoxLayout(self)
+        layout.addWidget(title_lbl)
         layout.addWidget(header)
         layout.addLayout(top_bar)
         layout.addWidget(self.lbl_status)
         layout.addWidget(sound_box)
-        layout.addWidget(quality_box, 1)
+        layout.addWidget(quality_lbl)
+        layout.addLayout(grid, 1)
 
     # --- Kontrak BasePanel ---------------------------------------------------------------
     def set_log(self, df: pd.DataFrame, durations: pd.Series) -> None:
@@ -193,9 +202,14 @@ class EvaluationPanel(BasePanel):
             self._im,
             self._fm,
             self._model_name,
+            on_progress=self._on_progress,
             on_finished=self._on_finished,
             on_error=self._on_error,
         )
+
+    def _on_progress(self, percent: int, message: str) -> None:
+        if self._running:
+            self.lbl_status.setText(f"[{percent}%] {message}")
 
     def _on_finished(self, result: ModelEvaluationResult) -> None:
         self._running = False
