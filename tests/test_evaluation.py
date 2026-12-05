@@ -81,6 +81,14 @@ def test_metric_failure_returns_na_not_zero(monkeypatch, tiny_log):
 
 # --- Panel GUI EvaluationPanel ----------------------------------------------------------
 
+def test_evaluate_soundness_timeout_returns_na(tiny_log):
+    net, im, fm = _discover_inductive(tiny_log)
+    res = me.evaluate_soundness(net, im, fm, timeout=0.001)
+    assert res.is_sound is None
+    assert res.status == "N/A"
+    assert "batas waktu" in (res.error or "").lower()
+
+
 def test_evaluation_panel_runs_and_displays_results(qtbot, tiny_log, tiny_durs):
     net, im, fm = _discover_inductive(tiny_log)
     panel = EvaluationPanel()

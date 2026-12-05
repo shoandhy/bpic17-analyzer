@@ -21,9 +21,15 @@ Aturan wajib (Instruksi Tahap 2):
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Optional
+import multiprocessing
+import pickle
+from typing import Any, Callable, Optional
 
 import pandas as pd
+
+#: Batas waktu default (detik) untuk pemeriksaan soundness WOFLAN agar model kompleks
+#: (seperti Inductive Miner pada Sepsis Log) tidak membuat aplikasi macet selamanya.
+DEFAULT_SOUNDNESS_TIMEOUT: float = 15.0
 
 
 @dataclass(frozen=True)
@@ -88,6 +94,17 @@ def to_pm4py_dataframe(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def _format_diagnostics(diag: Any) -> str:
+    """Ringkas diagnostik WOFLAN agar mudah dibaca di GUI."""
+    if diag is None:
+        return ""
+    if isinstance(diag, dict):
+        for k, v in diag.items():
+            if "diagnostic_messages" in str(k).lower() and isinstance(v, (list, tuple)):
+                return "\n".join(str(item) for item in v)
+    return str(diag)
+
+
 def parse_soundness_output(raw: Any) -> SoundnessResult:
     """Parse keluaran ``pm4py.check_soundness(net, im, fm)`` secara aman.
 
@@ -106,13 +123,13 @@ def parse_soundness_output(raw: Any) -> SoundnessResult:
             return SoundnessResult(
                 is_sound=None,
                 status="N/A",
-                diagnostics=str(diag) if diag is not None else "",
+                diagnostics=_format_diagnostics(diag),
                 error=f"Nilai status soundness bukan boolean: {flag!r}",
             )
         return SoundnessResult(
             is_sound=flag,
             status="Sound" if flag else "Not Sound",
-            diagnostics="" if diag is None else str(diag),
+            diagnostics=_format_diagnostics(diag),
         )
 
     if isinstance(raw, bool):
@@ -129,8 +146,73 @@ def parse_soundness_output(raw: Any) -> SoundnessResult:
     )
 
 
-def evaluate_soundness(net: Any, im: Any, fm: Any) -> SoundnessResult:
-    """Jalankan F11: ``pm4py.check_soundness(net, im, fm)``."""
+def _soundness_subprocess_entry(payload: bytes, conn: Any) -> None:
+    """Jalankan ``pm4py.check_soundness`` di proses terpisah agar bisa dihentikan saat timeout."""
+    try:
+        import pm4py
+
+        net, im, fm = pickle.loads(payload)
+        raw = pm4py.check_soundness(net, im, fm)
+        conn.send(("ok", parse_soundness_output(raw)))
+    except Exception as exc:
+        conn.send(
+            (
+                "ok",
+                SoundnessResult(
+                    is_sound=None,
+                    status="N/A",
+                    error=f"{type(exc).__name__}: {exc}",
+                ),
+            )
+        )
+    finally:
+        conn.close()
+
+
+def evaluate_soundness(
+    net: Any, im: Any, fm: Any, timeout: Optional[float] = None
+) -> SoundnessResult:
+    """Jalankan F11: ``pm4py.check_soundness(net, im, fm)``.
+
+    Jika ``timeout`` (detik) diberikan, pemeriksaan dijalankan pada subprocess terpisah agar
+    state-space explosion pada model kompleks tidak membekukan aplikasi; melewati batas
+    waktu mengembalikan ``status="N/A"`` beserta penyebabnya.
+    """
+    if timeout is not None and net is not None:
+        try:
+            payload = pickle.dumps((net, im, fm))
+        except Exception:
+            payload = None
+        if payload is not None:
+            ctx = multiprocessing.get_context("spawn")
+            parent_conn, child_conn = ctx.Pipe(duplex=False)
+            proc = ctx.Process(
+                target=_soundness_subprocess_entry,
+                args=(payload, child_conn),
+                daemon=True,
+            )
+            proc.start()
+            child_conn.close()
+            try:
+                if parent_conn.poll(timeout):
+                    _, res = parent_conn.recv()
+                    proc.join(timeout=2)
+                    return res
+                proc.terminate()
+                proc.join(timeout=2)
+                if proc.is_alive():
+                    proc.kill()
+                return SoundnessResult(
+                    is_sound=None,
+                    status="N/A",
+                    error=(
+                        f"Pemeriksaan soundness melewati batas waktu ({timeout:.0f} detik) "
+                        "karena kompleksitas state-space Petri net terlalu besar."
+                    ),
+                )
+            finally:
+                parent_conn.close()
+
     try:
         import pm4py
 
@@ -214,17 +296,40 @@ def evaluate_model(
     im: Any,
     fm: Any,
     model_name: str = "",
+    soundness_timeout: Optional[float] = DEFAULT_SOUNDNESS_TIMEOUT,
+    progress: Optional[Callable[[int, str], None]] = None,
 ) -> ModelEvaluationResult:
     """Evaluasi lengkap F11 (Soundness) + F12 (4 dimensi kualitas) untuk satu Petri net."""
     import pm4py
 
+    def _report(pct: int, msg: str) -> None:
+        if progress is not None:
+            progress(pct, msg)
+
     log = to_pm4py_dataframe(df_or_log) if isinstance(df_or_log, pd.DataFrame) else df_or_log
+
+    _report(10, "Menghitung Simplicity…")
+    simplicity = evaluate_simplicity(net, im, fm)
+
+    _report(25, "Menghitung Fitness (token-based replay)…")
+    fitness = evaluate_fitness(log, net, im, fm)
+
+    _report(45, "Menghitung Generalization…")
+    generalization = evaluate_generalization(log, net, im, fm)
+
+    _report(60, "Menghitung Precision (token-based replay)…")
+    precision = evaluate_precision(log, net, im, fm)
+
+    _report(80, "Memeriksa Soundness (WOFLAN)…")
+    soundness = evaluate_soundness(net, im, fm, timeout=soundness_timeout)
+
+    _report(100, "Evaluasi selesai.")
     return ModelEvaluationResult(
         model_name=model_name,
         pm4py_version=str(getattr(pm4py, "__version__", "unknown")),
-        soundness=evaluate_soundness(net, im, fm),
-        fitness=evaluate_fitness(log, net, im, fm),
-        precision=evaluate_precision(log, net, im, fm),
-        generalization=evaluate_generalization(log, net, im, fm),
-        simplicity=evaluate_simplicity(net, im, fm),
+        soundness=soundness,
+        fitness=fitness,
+        precision=precision,
+        generalization=generalization,
+        simplicity=simplicity,
     )

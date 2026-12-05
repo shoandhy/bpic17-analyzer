@@ -202,9 +202,14 @@ class EvaluationPanel(BasePanel):
             self._im,
             self._fm,
             self._model_name,
+            on_progress=self._on_progress,
             on_finished=self._on_finished,
             on_error=self._on_error,
         )
+
+    def _on_progress(self, percent: int, message: str) -> None:
+        if self._running:
+            self.lbl_status.setText(f"[{percent}%] {message}")
 
     def _on_finished(self, result: ModelEvaluationResult) -> None:
         self._running = False
