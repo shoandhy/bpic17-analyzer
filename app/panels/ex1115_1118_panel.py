@@ -49,7 +49,11 @@ class Ex1115_1118Panel(BasePanel):
     def _build_ui(self) -> None:
         root_layout = QVBoxLayout(self)
         root_layout.setContentsMargins(10, 10, 10, 10)
-        root_layout.setSpacing(8)
+        root_layout.setSpacing(10)
+
+        title_lbl = QLabel("Cek Fraud Berulang & Resource Sama")
+        title_lbl.setStyleSheet("font-size: 20px; font-weight: 700; color: #1d1d1f;")
+        root_layout.addWidget(title_lbl)
 
         # Baris parameter & tombol jalankan ulang
         param_layout = QHBoxLayout()
@@ -66,10 +70,12 @@ class Ex1115_1118Panel(BasePanel):
         param_layout.addWidget(QLabel("Min count:"))
         self._min_count_spin = QSpinBox()
         self._min_count_spin.setRange(1, 999)
+        self._min_count_spin.setMinimumWidth(82)
         self._min_count_spin.setValue(int(DEFAULT_PARAMS["min_count"]))
         param_layout.addWidget(self._min_count_spin)
 
         self._run_btn = QPushButton("Jalankan")
+        self._run_btn.setProperty("variant", "primary")
         self._run_btn.setEnabled(False)
         self._run_btn.clicked.connect(self._trigger_run)
         param_layout.addWidget(self._run_btn)

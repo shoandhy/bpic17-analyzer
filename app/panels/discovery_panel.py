@@ -57,8 +57,6 @@ class DiscoveryPanel(BasePanel):
 
     # --- UI ------------------------------------------------------------------------------
     def _build_ui(self) -> None:
-        eyebrow = QLabel("PROCESS DISCOVERY")
-        eyebrow.setStyleSheet("color: #c45d1e; font-size: 11px; font-weight: 700; letter-spacing: 0.5px;")
         title_lbl = QLabel("Process Discovery")
         title_lbl.setStyleSheet("font-size: 22px; font-weight: 700; color: #1d1d1f;")
         subtitle = QLabel(
@@ -66,10 +64,9 @@ class DiscoveryPanel(BasePanel):
             "default) atau Inductive Miner (noise_threshold=0.0) pada event log yang sama."
         )
         subtitle.setWordWrap(True)
-        subtitle.setStyleSheet("color: #6e6e73; font-size: 13px;")
+        subtitle.setStyleSheet("color: #707070; font-size: 13px;")
 
         self.cmb_algorithm = QComboBox()
-        self.cmb_algorithm.setMinimumHeight(34)
         for key, label in ALGORITHM_LABELS.items():
             self.cmb_algorithm.addItem(f"{label} ({format_params(DEFAULT_PARAMS[key])})", key)
 
@@ -77,31 +74,17 @@ class DiscoveryPanel(BasePanel):
         self.spn_cases.setRange(0, 10_000_000)
         self.spn_cases.setSpecialValueText("Semua case")
         self.spn_cases.setMinimumWidth(145)
-        self.spn_cases.setMinimumHeight(34)
-        self.spn_cases.setStyleSheet(
-            "QSpinBox { border: 1px solid #d2d2d7; border-radius: 8px; padding: 4px 10px; background: #ffffff; }"
-            "QSpinBox:focus { border: 1.5px solid #0071e3; }"
-        )
         self.spn_cases.setToolTip(
             "0 = seluruh log. Isi angka hanya jika seluruh log gagal; subset diambil dari "
             "N case pertama (urut case_id) dan dilabeli jelas."
         )
 
         self.btn_run = QPushButton("Jalankan Discovery")
-        self.btn_run.setMinimumHeight(34)
-        self.btn_run.setStyleSheet(
-            "QPushButton { background: #0071e3; color: #ffffff; border: none; border-radius: 8px; "
-            "padding: 6px 16px; font-weight: 600; }"
-            "QPushButton:hover { background: #0077ed; }"
-            "QPushButton:disabled { background: #d2d2d7; color: #86868b; }"
-        )
+        self.btn_run.setProperty("variant", "primary")
         self.btn_run.clicked.connect(self.run_discovery)
 
         ctrl_card = QFrame()
-        ctrl_card.setStyleSheet(
-            "QFrame { background: #ffffff; border: 1px solid #e5e5ea; border-radius: 12px; }"
-            "QLabel { border: none; color: #1d1d1f; font-weight: 500; }"
-        )
+        ctrl_card.setProperty("card", True)
         controls = QHBoxLayout(ctrl_card)
         controls.setContentsMargins(14, 12, 14, 12)
         controls.setSpacing(10)
@@ -113,10 +96,10 @@ class DiscoveryPanel(BasePanel):
 
         self.lbl_status = QLabel()
         self.lbl_status.setWordWrap(True)
-        self.lbl_status.setStyleSheet("color: #6e6e73; font-size: 12.5px; padding-left: 2px;")
+        self.lbl_status.setStyleSheet("color: #707070; font-size: 12.5px; padding-left: 2px;")
 
         meta_title = QLabel("Metadata Eksperimen")
-        meta_title.setStyleSheet("font-size: 15px; font-weight: 600; color: #1d1d1f; margin-top: 4px;")
+        meta_title.setStyleSheet("font-size: 15px; font-weight: 600; color: #1d1d1f; margin-top: 6px;")
 
         meta_grid = QGridLayout()
         meta_grid.setSpacing(10)
@@ -134,15 +117,12 @@ class DiscoveryPanel(BasePanel):
         ]
         for idx, (key, text) in enumerate(meta_specs):
             card = QFrame()
-            card.setStyleSheet(
-                "QFrame { background: #ffffff; border: 1px solid #e5e5ea; border-radius: 10px; }"
-                "QLabel { border: none; }"
-            )
+            card.setProperty("card", True)
             c_lay = QVBoxLayout(card)
-            c_lay.setContentsMargins(12, 10, 12, 10)
+            c_lay.setContentsMargins(14, 10, 14, 10)
             c_lay.setSpacing(4)
             cap = QLabel(text)
-            cap.setStyleSheet("color: #6e6e73; font-size: 11.5px; font-weight: 500;")
+            cap.setStyleSheet("color: #707070; font-size: 11.5px; font-weight: 500;")
             lbl = QLabel(_EMPTY)
             lbl.setWordWrap(True)
             lbl.setStyleSheet("color: #1d1d1f; font-size: 14px; font-weight: 600;")
@@ -156,11 +136,10 @@ class DiscoveryPanel(BasePanel):
             "(tidak termasuk impor file dan render)."
         )
         note.setWordWrap(True)
-        note.setStyleSheet("color: #86868b; font-size: 11.5px;")
+        note.setStyleSheet("color: #707070; font-size: 11.5px;")
 
         layout = QVBoxLayout(self)
         layout.setSpacing(10)
-        layout.addWidget(eyebrow)
         layout.addWidget(title_lbl)
         layout.addWidget(subtitle)
         layout.addWidget(ctrl_card)

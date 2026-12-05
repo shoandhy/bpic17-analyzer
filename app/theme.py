@@ -131,7 +131,12 @@ QStackedWidget {{
 QFrame[card="true"] {{
     background-color: {GALLERY_WHITE};
     border: 1px solid {CONTROL_GRAY};
-    border-radius: 20px;
+    border-radius: 14px;
+}}
+QFrame[card="true"][selected="true"] {{
+    background-color: {GALLERY_WHITE};
+    border: 2px solid {PRICING_BLUE};
+    border-radius: 14px;
 }}
 
 QGroupBox {{
@@ -195,7 +200,7 @@ QPushButton[variant="primary"]:disabled {{
 }}
 
 /* --- Input & Kontrol --- */
-QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{
+QLineEdit, QComboBox {{
     background-color: {GALLERY_WHITE};
     color: {INK};
     border: 1px solid {STEEL};
@@ -203,8 +208,46 @@ QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{
     padding: 5px 14px;
     min-height: 20px;
 }}
+QSpinBox, QDoubleSpinBox {{
+    background-color: {GALLERY_WHITE};
+    color: {INK};
+    border: 1px solid {STEEL};
+    border-radius: 10px;
+    padding: 4px 26px 4px 10px;
+    min-height: 22px;
+}}
+QSpinBox::up-button, QDoubleSpinBox::up-button {{
+    subcontrol-origin: border;
+    subcontrol-position: top right;
+    width: 20px;
+    margin: 1px 1px 0px 0px;
+    border-left: 1px solid {CONTROL_GRAY};
+    border-top-right-radius: 9px;
+    background-color: {PAPER_FROST};
+}}
+QSpinBox::down-button, QDoubleSpinBox::down-button {{
+    subcontrol-origin: border;
+    subcontrol-position: bottom right;
+    width: 20px;
+    margin: 0px 1px 1px 0px;
+    border-left: 1px solid {CONTROL_GRAY};
+    border-top: 1px solid {CONTROL_GRAY};
+    border-bottom-right-radius: 9px;
+    background-color: {PAPER_FROST};
+}}
+QSpinBox::up-button:hover, QSpinBox::down-button:hover,
+QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover {{
+    background-color: {CONTROL_GRAY};
+}}
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
     border: 1.5px solid {PRICING_BLUE};
+}}
+QTextEdit, QPlainTextEdit {{
+    background-color: {GALLERY_WHITE};
+    color: {INK};
+    border: 1px solid {CONTROL_GRAY};
+    border-radius: 12px;
+    padding: 8px 10px;
 }}
 QComboBox::drop-down {{
     border: none;

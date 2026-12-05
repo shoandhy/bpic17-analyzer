@@ -289,23 +289,36 @@ class MainWindow(QMainWindow):
         self.btn_exp_cases.clicked.connect(partial(self.export_dialog, "daftar_case"))
         self.btn_exp_evidence = QPushButton("Simpan evidence CSV…")
         self.btn_exp_evidence.clicked.connect(partial(self.export_dialog, "evidence"))
+        self.btn_exp_eval = QPushButton("Simpan evaluasi CSV…")
+        self.btn_exp_eval.clicked.connect(self.export_evaluation_dialog)
+        self.btn_exp_config = QPushButton("Simpan konfigurasi JSON…")
+        self.btn_exp_config.clicked.connect(lambda: self.export_config_dialog())
 
         row1 = QHBoxLayout()
         for b in (self.btn_rerun, self.btn_open, self.btn_run_all, self.btn_reset):
             row1.addWidget(b)
         row1.addStretch(1)
         row2 = QHBoxLayout()
-        for b in (self.btn_exp_summary, self.btn_exp_cases, self.btn_exp_evidence):
+        for b in (
+            self.btn_exp_summary,
+            self.btn_exp_cases,
+            self.btn_exp_evidence,
+            self.btn_exp_eval,
+            self.btn_exp_config,
+        ):
             row2.addWidget(b)
         row2.addStretch(1)
 
+        title_lbl = QLabel("Hasil Analisis & Ekspor")
+        title_lbl.setStyleSheet("font-size: 20px; font-weight: 700; color: #1d1d1f;")
         info = QLabel("Semua angka dihitung dari log aktif. Klik dua kali baris untuk melihat "
                       "daftar case hasil tersebut di Case Explorer.")
         info.setWordWrap(True)
+        info.setStyleSheet("color: #707070; font-size: 13px;")
         layout = QVBoxLayout(page)
         layout.setContentsMargins(16, 12, 16, 12)
         layout.setSpacing(12)
-        layout.addWidget(QLabel("<h3>Hasil analisis & ekspor</h3>"))
+        layout.addWidget(title_lbl)
         layout.addWidget(info)
         layout.addWidget(self.results_view, 1)
         layout.addLayout(row1)
@@ -374,6 +387,8 @@ class MainWindow(QMainWindow):
         for w in (self.act_reset, self.btn_reset, self.btn_open, self.act_export_all,
                   self.btn_exp_summary, self.btn_exp_cases, self.btn_exp_evidence):
             w.setEnabled(has_results)
+        self.btn_exp_eval.setEnabled(bool(self._evaluation_results))
+        self.btn_exp_config.setEnabled(has_log or has_results or bool(self._evaluation_results))
 
     # ================================================================ Impor log =====
     def open_xes_dialog(self) -> None:
@@ -495,7 +510,11 @@ class MainWindow(QMainWindow):
             if hasattr(panel, "set_discovery_result"):
                 self._safe_panel_call(panel, "set_discovery_result", result)
             elif hasattr(panel, "set_model") and hasattr(result, "net"):
-                model_name = str(getattr(result, "algorithm", None) or key)
+                model_name = str(
+                    getattr(result, "model_name", None)
+                    or getattr(result, "algorithm", None)
+                    or key
+                )
                 self._safe_panel_call(
                     panel,
                     "set_model",
@@ -511,6 +530,7 @@ class MainWindow(QMainWindow):
         for panel in self.panels + self.stage2_panels:
             if hasattr(panel, "set_evaluation_result"):
                 self._safe_panel_call(panel, "set_evaluation_result", result)
+        self._update_actions()
 
     def run_background_task(
         self,
@@ -538,6 +558,13 @@ class MainWindow(QMainWindow):
     def _refresh_results(self) -> None:
         results = self.results()
         self.results_model.set_frame(csv_export.summary_frame(results))
+        hdr = self.results_view.horizontalHeader()
+        if self.results_model.columnCount() >= 7:
+            for col in (0, 3, 4, 5, 6):
+                hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+            hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
+            self.results_view.setColumnWidth(1, 210)
+            hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self.results_view.resizeRowsToContents()
         self.explorer.set_results(results)
         self._update_actions()

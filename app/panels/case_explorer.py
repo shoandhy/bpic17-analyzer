@@ -454,5 +454,6 @@ class CaseExplorer(BasePanel):
         self._current_case = None
         self._focus_code = None
         self.event_model.set_frame(pd.DataFrame(columns=[*EVENT_COLUMNS, EVIDENCE_COLUMN]))
+        self.event_view.resizeColumnsToContents()
         self.case_header.setText(message)
         self.membership_label.setText("")

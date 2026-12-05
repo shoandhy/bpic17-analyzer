@@ -53,18 +53,20 @@ class _MetricCard(QFrame):
 
     def __init__(self, heading: str, parent=None) -> None:
         super().__init__(parent)
-        self.setFrameShape(QFrame.Shape.StyledPanel)
-        self.setFrameShadow(QFrame.Shadow.Raised)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setProperty("card", True)
 
-        self.lbl_heading = QLabel(f"<b>{heading}</b>")
+        self.lbl_heading = QLabel(heading)
+        self.lbl_heading.setStyleSheet("color: #707070; font-size: 12px; font-weight: 600;")
         self.lbl_value = QLabel("—")
-        self.lbl_value.setStyleSheet("font-size: 16px; font-weight: bold;")
+        self.lbl_value.setStyleSheet("font-size: 18px; font-weight: 700; color: #1d1d1f;")
         self.lbl_sub = QLabel("")
         self.lbl_sub.setWordWrap(True)
-        self.lbl_sub.setStyleSheet("color: palette(mid); font-size: 11px;")
+        self.lbl_sub.setStyleSheet("color: #707070; font-size: 11px;")
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setContentsMargins(14, 12, 14, 12)
+        lay.setSpacing(4)
         lay.addWidget(self.lbl_heading)
         lay.addWidget(self.lbl_value)
         lay.addWidget(self.lbl_sub, 1)

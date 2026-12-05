@@ -40,21 +40,23 @@ class _ResultCard(QFrame):
         super().__init__(parent)
         self.code = code
         self._on_select = on_select
-        self.setFrameShape(QFrame.Shape.StyledPanel)
-        self.setFrameShadow(QFrame.Shadow.Raised)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setProperty("card", True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
         self.lbl_code = QLabel(f"<b>{code}</b> — {title}")
         self.lbl_code.setWordWrap(True)
         self.lbl_value = QLabel("—")
-        self.lbl_value.setStyleSheet("font-size: 16px; font-weight: bold;")
+        self.lbl_value.setStyleSheet("font-size: 18px; font-weight: 700; color: #1d1d1f;")
         self.lbl_cycle = QLabel("Rata-rata cycle time: —")
+        self.lbl_cycle.setStyleSheet("color: #707070; font-size: 12px;")
         self.lbl_rule = QLabel("")
         self.lbl_rule.setWordWrap(True)
-        self.lbl_rule.setStyleSheet("color: palette(mid); font-size: 11px;")
+        self.lbl_rule.setStyleSheet("color: #707070; font-size: 11px;")
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setContentsMargins(14, 12, 14, 12)
+        lay.setSpacing(4)
         lay.addWidget(self.lbl_code)
         lay.addWidget(self.lbl_value)
         lay.addWidget(self.lbl_cycle)
@@ -85,10 +87,9 @@ class _ResultCard(QFrame):
         self.lbl_rule.setText(result.rule_text)
 
     def set_selected(self, selected: bool) -> None:
-        if selected:
-            self.setStyleSheet("_ResultCard { border: 2px solid palette(highlight); }")
-        else:
-            self.setStyleSheet("")
+        self.setProperty("selected", bool(selected))
+        self.style().unpolish(self)
+        self.style().polish(self)
 
     def mousePressEvent(self, event) -> None:
         self._on_select(self.code)
@@ -111,12 +112,14 @@ class Ex117Panel(BasePanel):
         self._build_ui()
 
     def _build_ui(self) -> None:
+        title_lbl = QLabel("Status Aplikasi — Jumlah Case, Cycle Time & Outcome")
+        title_lbl.setStyleSheet("font-size: 20px; font-weight: 700; color: #1d1d1f;")
         header = QLabel(
-            "<h3>Exercise 11.7 A–E — Jumlah Case, Cycle Time, &amp; Outcome</h3>"
-            "<p>Semua angka dihitung di level case (satu case sekali). "
-            "Rata-rata cycle time diambil dari durasi seluruh event case.</p>"
+            "Semua angka dihitung di level case (satu case sekali). "
+            "Rata-rata cycle time diambil dari durasi seluruh event case."
         )
         header.setWordWrap(True)
+        header.setStyleSheet("color: #707070; font-size: 13px;")
 
         # Parameter aktivitas (dropdown dari aktivitas yang ada di log)
         param_box = QGroupBox("Parameter Aktivitas")
@@ -138,6 +141,7 @@ class Ex117Panel(BasePanel):
         form.addRow("11.7E (Cancelled):", self.cmb_cancelled)
 
         self.btn_run = QPushButton("Jalankan 11.7 A–E")
+        self.btn_run.setProperty("variant", "primary")
         self.btn_run.setEnabled(False)
         self.btn_run.clicked.connect(self.run_analysis)
 
@@ -201,6 +205,7 @@ class Ex117Panel(BasePanel):
         self.case_table.doubleClicked.connect(self._on_row_double_clicked)
 
         layout = QVBoxLayout(self)
+        layout.addWidget(title_lbl)
         layout.addWidget(header)
         layout.addLayout(ctrl_row)
         layout.addLayout(cards_grid)
