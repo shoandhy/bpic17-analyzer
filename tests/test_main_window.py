@@ -26,6 +26,9 @@ def test_sidebar_order(window):
         "11.7 · Status Aplikasi",
         "11.15 & 11.18 · Cek Fraud Berulang",
         "11.22 · Batal lalu Diterima",
+        "Tahap 2 · Process Discovery",
+        "Tahap 2 · Visualisasi Petri Net",
+        "Tahap 2 · Evaluasi Model",
         "Case Explorer",
         "Hasil & Ekspor",
     ]

@@ -76,7 +76,7 @@ ANALYSIS_MODULES: list[str] = [
 
 STAGE2_PANEL_SPECS: list[tuple[str, str, str, str]] = [
     ("app.panels.discovery_panel", "DiscoveryPanel", "Tahap 2 · Process Discovery", "B"),
-    ("app.panels.petri_net_panel", "PetriNetVizPanel", "Tahap 2 · Visualisasi Petri Net", "C"),
+    ("app.panels.petrinet_viz_panel", "PetriNetVizPanel", "Tahap 2 · Visualisasi Petri Net", "C"),
     ("app.panels.evaluation_panel", "EvaluationPanel", "Tahap 2 · Evaluasi Model", "D"),
 ]
 
@@ -208,6 +208,15 @@ class MainWindow(QMainWindow):
 
         for modname, clsname, title, owner in PANEL_SPECS:
             self._add_page(self._make_panel(modname, clsname, title, owner), title)
+
+        for modname, clsname, title, owner in STAGE2_PANEL_SPECS:
+            panel = self._make_panel(modname, clsname, title, owner)
+            self.stage2_panels.append(panel)
+            self._add_page(panel, title)
+            if hasattr(panel, "model_ready"):
+                panel.model_ready.connect(self._on_discovery_ready)
+            if hasattr(panel, "evaluation_ready"):
+                panel.evaluation_ready.connect(self._on_evaluation_ready)
 
         self.explorer = CaseExplorer()
         self._add_page(self.explorer, self.explorer.title)
@@ -467,12 +476,34 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Hasil analisis di-reset (log tetap dimuat).", 6000)
 
 
+    def _on_discovery_ready(self, result: Any) -> None:
+        key = str(getattr(result, "algorithm", None) or getattr(result, "model_name", "model"))
+        self.set_discovery_result(key, result)
+
+    def _on_evaluation_ready(self, result: Any) -> None:
+        key = str(getattr(result, "model_name", None) or "model")
+        self.set_evaluation_result(key, result)
+
     def set_discovery_result(self, key: str, result: Any) -> None:
         """Simpan hasil discovery dan teruskan ke panel yang mendukungnya."""
         self._discovery_results[key] = result
+        seen: set[int] = set()
         for panel in self.panels + self.stage2_panels:
+            if id(panel) in seen:
+                continue
+            seen.add(id(panel))
             if hasattr(panel, "set_discovery_result"):
                 self._safe_panel_call(panel, "set_discovery_result", result)
+            elif hasattr(panel, "set_model") and hasattr(result, "net"):
+                model_name = str(getattr(result, "algorithm", None) or key)
+                self._safe_panel_call(
+                    panel,
+                    "set_model",
+                    result.net,
+                    getattr(result, "initial_marking", None),
+                    getattr(result, "final_marking", None),
+                    model_name,
+                )
 
     def set_evaluation_result(self, key: str, result: Any) -> None:
         """Simpan hasil evaluasi model dan teruskan ke panel yang mendukungnya."""
