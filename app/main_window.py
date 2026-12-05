@@ -26,6 +26,7 @@ import importlib
 from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
+from unittest import result
 
 import pandas as pd
 from PySide6.QtCore import Qt
@@ -71,6 +72,12 @@ PANEL_SPECS: list[tuple[str, str, str, str]] = [
 #: Modul analisis dalam urutan "Jalankan semua".
 ANALYSIS_MODULES: list[str] = [
     "analyses.ex_11_7", "analyses.ex_11_15_18", "analyses.ex_11_22", "analyses.optional",
+]
+
+STAGE2_PANEL_SPECS: list[tuple[str, str, str, str]] = [
+    ("app.panels.discovery_panel", "DiscoveryPanel", "Tahap 2 · Process Discovery", "B"),
+    ("app.panels.petri_net_panel", "PetriNetVizPanel", "Tahap 2 · Visualisasi Petri Net", "C"),
+    ("app.panels.evaluation_panel", "EvaluationPanel", "Tahap 2 · Evaluasi Model", "D"),
 ]
 
 
@@ -147,10 +154,13 @@ class MainWindow(QMainWindow):
         self._loaded: Optional[LoadedLog] = None
         self._results: dict[str, AnalysisResult] = {}
         self._panel_codes: dict[int, list[str]] = {}
+        self._discovery_results: dict[str, Any] = {}
+        self._evaluation_results: dict[str, Any] = {}
+        self.stage2_panels: list[BasePanel] = []
         self._tasks = 0
         self._loading = False
         self.panels: list[BasePanel] = []
-
+    
         self._build_actions()
         self._build_ui()
         self._build_statusbar()
@@ -204,6 +214,7 @@ class MainWindow(QMainWindow):
         self.results_page = self._build_results_page()
         self.sidebar.addItem("Hasil & Ekspor")
         self.stack.addWidget(self.results_page)
+
 
         self.sidebar.currentRowChanged.connect(self.stack.setCurrentIndex)
         self.sidebar.setCurrentRow(0)
@@ -447,11 +458,51 @@ class MainWindow(QMainWindow):
         """Kosongkan semua hasil tanpa membuka ulang file."""
         self._results.clear()
         self._panel_codes.clear()
+        self._discovery_results.clear()
+        self._evaluation_results.clear()
         for panel in self.panels:
             if panel is not self.explorer:
                 self._safe_panel_call(panel, "reset")
         self._refresh_results()
         self.statusBar().showMessage("Hasil analisis di-reset (log tetap dimuat).", 6000)
+
+
+    def set_discovery_result(self, key: str, result: Any) -> None:
+        """Simpan hasil discovery dan teruskan ke panel yang mendukungnya."""
+        self._discovery_results[key] = result
+        for panel in self.panels + self.stage2_panels:
+            if hasattr(panel, "set_discovery_result"):
+                self._safe_panel_call(panel, "set_discovery_result", result)
+
+    def set_evaluation_result(self, key: str, result: Any) -> None:
+        """Simpan hasil evaluasi model dan teruskan ke panel yang mendukungnya."""
+        self._evaluation_results[key] = result
+        for panel in self.panels + self.stage2_panels:
+            if hasattr(panel, "set_evaluation_result"):
+                self._safe_panel_call(panel, "set_evaluation_result", result)
+
+    def run_background_task(
+        self,
+        fn: Callable[..., Any],
+        *args: Any,
+        busy_message: str = "Memproses…",
+        error_title: str = "Proses gagal",
+        on_success: Optional[Callable[[Any], None]] = None,
+        **kwargs: Any,
+    ) -> None:
+        """Jalankan tugas berat Tahap 2 di worker tanpa membekukan UI."""
+        self._start_busy(busy_message)
+
+        def _done(payload: Any) -> None:
+            self._end_busy()
+            if on_success is not None:
+                on_success(payload)
+
+        def _fail(message: str, details: str) -> None:
+            self._end_busy()
+            self._report_error(error_title, message, details)
+
+        run_in_background(fn, *args, on_finished=_done, on_error=_fail, **kwargs)
 
     def _refresh_results(self) -> None:
         results = self.results()
@@ -599,6 +650,63 @@ class MainWindow(QMainWindow):
         run_in_background(csv_export.export_all, self.results(), str(directory),
                           on_finished=self._on_exported, on_error=self._on_export_error)
 
+    def build_experiment_config(self) -> dict[str, Any]:
+        """Susun konfigurasi eksperimen aktif (log, hasil Tahap 1, discovery, evaluasi)."""
+        return {
+            "source": self._source,
+            "file_path": str(self._path) if self._path is not None else None,
+            "stage1_params": {
+                code: dict(res.params)
+                for code, res in self._results.items()
+                if getattr(res, "params", None)
+            },
+            "discovery_keys": list(self._discovery_results.keys()),
+            "evaluation_keys": list(self._evaluation_results.keys()),
+        }
+
+    def export_evaluation_dialog(self) -> None:
+        if not self._evaluation_results:
+            self._show_info("Ekspor Evaluasi", "Belum ada hasil evaluasi model untuk diekspor.")
+            return
+        stamp = pd.Timestamp.now().strftime("%Y%m%d_%H%M%S")
+        default = self._default_export_dir() / f"evaluasi_{stamp}.csv"
+        path, _ = QFileDialog.getSaveFileName(self, "Simpan Metrik Evaluasi CSV", str(default), "CSV (*.csv)")
+        if path:
+            self.export_evaluation_to(path)
+
+    def export_evaluation_to(self, path: str | Path) -> None:
+        """Ekspor metrik evaluasi model di worker tanpa mengganggu alur CSV Tahap 1."""
+        payload = list(self._evaluation_results.values())
+        self.run_background_task(
+            csv_export.export_evaluation_metrics,
+            payload,
+            str(path),
+            busy_message="Menyimpan metrik evaluasi…",
+            error_title="Ekspor evaluasi gagal",
+            on_success=self._on_exported,
+        )
+
+    def export_config_dialog(self, config: Optional[dict[str, Any]] = None) -> None:
+        stamp = pd.Timestamp.now().strftime("%Y%m%d_%H%M%S")
+        default = self._default_export_dir() / f"konfigurasi_{stamp}.json"
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Simpan Konfigurasi Eksperimen", str(default), "JSON (*.json)"
+        )
+        if path:
+            self.export_config_to(path, config=config)
+
+    def export_config_to(self, path: str | Path, config: Optional[dict[str, Any]] = None) -> None:
+        """Ekspor konfigurasi eksperimen ke JSON di worker."""
+        cfg = config if config is not None else self.build_experiment_config()
+        self.run_background_task(
+            csv_export.export_experiment_config,
+            cfg,
+            str(path),
+            busy_message="Menyimpan konfigurasi eksperimen…",
+            error_title="Ekspor konfigurasi gagal",
+            on_success=self._on_exported,
+        )
+
     def _on_exported(self, written: Any) -> None:
         self._end_busy()
         paths = list(written.values()) if isinstance(written, dict) else [written]
@@ -616,3 +724,42 @@ class MainWindow(QMainWindow):
             AboutDialog(self).exec()
         except NotImplementedError:
             self._show_info("Tentang", f"{APP_TITLE}\n\nDialog About belum diimplementasikan (Anggota A).")
+
+
+    def build_experiment_config(self) -> dict[str, Any]:
+        """Susun konfigurasi eksperimen aktif (log, hasil Tahap 1, discovery, evaluasi)."""
+        return {
+            "source": self._source,
+            "file_path": str(self._path) if self._path is not None else None,
+            "stage1_params": {
+                code: dict(res.params)
+                for code, res in self._results.items()
+                if getattr(res, "params", None)
+            },
+            "discovery_keys": list(self._discovery_results.keys()),
+            "evaluation_keys": list(self._evaluation_results.keys()),
+        }
+
+    def export_evaluation_to(self, path: str | Path) -> None:
+        """Ekspor metrik evaluasi model di worker."""
+        payload = list(self._evaluation_results.values())
+        self.run_background_task(
+            csv_export.export_evaluation_metrics,
+            payload,
+            str(path),
+            busy_message="Menyimpan metrik evaluasi…",
+            error_title="Ekspor evaluasi gagal",
+            on_success=self._on_exported,
+        )
+
+    def export_config_to(self, path: str | Path, config: Optional[dict[str, Any]] = None) -> None:
+        """Ekspor konfigurasi eksperimen ke JSON di worker."""
+        cfg = config if config is not None else self.build_experiment_config()
+        self.run_background_task(
+            csv_export.export_experiment_config,
+            cfg,
+            str(path),
+            busy_message="Menyimpan konfigurasi eksperimen…",
+            error_title="Ekspor konfigurasi gagal",
+            on_success=self._on_exported,
+        )
