@@ -14,7 +14,9 @@ Semua angka berasal dari ``AnalysisResult`` — modul ini tidak menghitung jawab
 from __future__ import annotations
 
 from datetime import datetime
+import json
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
@@ -25,6 +27,10 @@ SUMMARY_COLUMNS: list[str] = [
     "code", "title", "rule_text", "n_cases", "denominator", "percentage", "mean_cycle_days",
 ]
 CASE_LIST_COLUMNS: list[str] = ["code", "case_id"]
+EVALUATION_COLUMNS: list[str] = [
+    "model_name", "algorithm", "fitness", "precision",
+    "generalization", "simplicity", "is_sound", "notes",
+]
 
 
 # --- Penyusun DataFrame (murni) ---------------------------------------------------------
@@ -71,6 +77,55 @@ def _format_datetimes(df: pd.DataFrame) -> pd.DataFrame:
             out[col] = s.dt.strftime("%Y-%m-%dT%H:%M:%S.%f")
     return out
 
+def _extract_eval_field(item: Any, field: str, default: Any = None) -> Any:
+    if isinstance(item, dict):
+        if field in item:
+            return item[field]
+        metrics = item.get("metrics")
+        if isinstance(metrics, dict) and field in metrics:
+            return metrics[field]
+        return default
+
+    if field == "is_sound" and hasattr(item, "soundness"):
+        snd = getattr(item, "soundness")
+        if hasattr(snd, "status"):
+            return snd.status
+        if hasattr(snd, "is_sound"):
+            return snd.is_sound
+        return default
+
+    if hasattr(item, field):
+        val = getattr(item, field)
+        if hasattr(val, "value"):
+            return "N/A" if val.value is None else val.value
+        return val
+
+    metrics = getattr(item, "metrics", None)
+    if isinstance(metrics, dict) and field in metrics:
+        return metrics[field]
+    return default
+
+
+def evaluation_frame(evaluations: Any) -> pd.DataFrame:
+    """Bangun DataFrame metrik evaluasi model (murni, tanpa I/O)."""
+    if evaluations is None:
+        items: list[Any] = []
+    elif isinstance(evaluations, dict):
+        items = [
+            v if hasattr(v, "model_name") else {
+                "model_name": k,
+                **(v if isinstance(v, dict) else {"value": v}),
+            }
+            for k, v in evaluations.items()
+        ]
+    elif isinstance(evaluations, (list, tuple)):
+        items = list(evaluations)
+    else:
+        items = [evaluations]
+
+    rows = [{col: _extract_eval_field(item, col) for col in EVALUATION_COLUMNS} for item in items]
+    return pd.DataFrame(rows, columns=EVALUATION_COLUMNS)
+
 
 # --- Penulis file ---------------------------------------------------------------------
 
@@ -107,3 +162,20 @@ def export_all(
         "daftar_case": export_case_lists(results, directory / f"daftar_case_{stamp}.csv"),
         "evidence": export_evidence(results, directory / f"evidence_{stamp}.csv"),
     }
+
+def export_evaluation_metrics(evaluations: Any, path: str | Path) -> Path:
+    """Tulis ringkasan metrik evaluasi model ke CSV."""
+    return _write(evaluation_frame(evaluations), path)
+
+
+def export_experiment_config(config: dict[str, Any], path: str | Path) -> Path:
+    """Tulis konfigurasi eksperimen ke file JSON (UTF-8)."""
+    import json
+
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        json.dumps(config, indent=2, ensure_ascii=False, default=str),
+        encoding="utf-8",
+    )
+    return target
