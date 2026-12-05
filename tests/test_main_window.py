@@ -23,12 +23,12 @@ def test_sidebar_order(window):
     assert titles == [
         "Impor Dataset",
         "Ringkasan Log",
-        "11.7 · Status Aplikasi",
-        "11.15 & 11.18 · Cek Fraud Berulang",
-        "11.22 · Batal lalu Diterima",
-        "Tahap 2 · Process Discovery",
-        "Tahap 2 · Visualisasi Petri Net",
-        "Tahap 2 · Evaluasi Model",
+        "Status Aplikasi",
+        "Cek Fraud Berulang",
+        "Batal lalu Diterima",
+        "Process Discovery",
+        "Visualisasi Petri Net",
+        "Evaluasi Model",
         "Case Explorer",
         "Hasil & Ekspor",
     ]

@@ -64,9 +64,9 @@ APP_TITLE = "BPIC17 Event Log Analyzer"
 PANEL_SPECS: list[tuple[str, str, str, str]] = [
     ("app.panels.dataset_panel", "DatasetPanel", "Impor Dataset", "A"),
     ("app.panels.overview_panel", "OverviewPanel", "Ringkasan Log", "A"),
-    ("app.panels.ex117_panel", "Ex117Panel", "11.7 · Status Aplikasi", "B"),
-    ("app.panels.ex1115_1118_panel", "Ex1115_1118Panel", "11.15 & 11.18 · Cek Fraud Berulang", "C"),
-    ("app.panels.ex1122_panel", "Ex1122Panel", "11.22 · Batal lalu Diterima", "D"),
+    ("app.panels.ex117_panel", "Ex117Panel", "Status Aplikasi", "B"),
+    ("app.panels.ex1115_1118_panel", "Ex1115_1118Panel", "Cek Fraud Berulang", "C"),
+    ("app.panels.ex1122_panel", "Ex1122Panel", "Batal lalu Diterima", "D"),
 ]
 
 #: Modul analisis dalam urutan "Jalankan semua".
@@ -75,9 +75,9 @@ ANALYSIS_MODULES: list[str] = [
 ]
 
 STAGE2_PANEL_SPECS: list[tuple[str, str, str, str]] = [
-    ("app.panels.discovery_panel", "DiscoveryPanel", "Tahap 2 · Process Discovery", "B"),
-    ("app.panels.petrinet_viz_panel", "PetriNetVizPanel", "Tahap 2 · Visualisasi Petri Net", "C"),
-    ("app.panels.evaluation_panel", "EvaluationPanel", "Tahap 2 · Evaluasi Model", "D"),
+    ("app.panels.discovery_panel", "DiscoveryPanel", "Process Discovery", "B"),
+    ("app.panels.petrinet_viz_panel", "PetriNetVizPanel", "Visualisasi Petri Net", "C"),
+    ("app.panels.evaluation_panel", "EvaluationPanel", "Evaluasi Model", "D"),
 ]
 
 
