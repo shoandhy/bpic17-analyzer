@@ -112,3 +112,25 @@ def test_reset_clears_results(explorer):
     explorer.reset()
     assert explorer.results() == []
     assert explorer.source_combo.count() == 1
+
+
+def test_all_events_tab_filters_and_double_click_jumps_to_case(explorer, tiny_log):
+    explorer.tabs.setCurrentIndex(1)
+    assert explorer.all_events_model.rowCount() == len(tiny_log)
+
+    # Filter berdasarkan aktivitas
+    idx_acc = explorer.all_activity_combo.findData("O_Accepted")
+    assert idx_acc > 0
+    explorer.all_activity_combo.setCurrentIndex(idx_acc)
+    expected_acc = int((tiny_log["activity"] == "O_Accepted").sum())
+    assert explorer.all_events_model.rowCount() == expected_acc
+
+    # Double-click baris pada tab Semua Event Log berpindah ke tab Inspeksi per Case
+    target_cid = str(explorer.all_events_model.frame().iloc[0]["case_id"])
+    explorer._on_all_event_double_clicked(explorer.all_events_model.index(0, 0))
+    assert explorer.tabs.currentIndex() == 0
+    assert explorer._current_case == target_cid
+
+    # Tombol Clear mengembalikan seluruh baris event
+    explorer.clear_all_events_filters()
+    assert explorer.all_events_model.rowCount() == len(tiny_log)

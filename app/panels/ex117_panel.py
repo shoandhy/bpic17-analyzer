@@ -16,10 +16,10 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFormLayout,
     QFrame,
-    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QPushButton,
     QTableView,
@@ -88,21 +88,26 @@ class Ex117Panel(BasePanel):
             "persentase terhadap total log, dan rata-rata cycle time (seluruh perhitungan di level case)."
         )
         header.setWordWrap(True)
-        header.setStyleSheet("color: #707070; font-size: 13px;")
+        header.setStyleSheet("color: #707070; font-size: 12.5px;")
 
         # Metrik dasar log aktif (sebagai referensi umum)
         self.card_log_cases = _MetricCard("Total Case pada Log Aktif")
         self.card_log_cycle = _MetricCard("Rata-rata Cycle Time Seluruh Log")
         log_row = QHBoxLayout()
+        log_row.setSpacing(10)
         log_row.addWidget(self.card_log_cases, 1)
         log_row.addWidget(self.card_log_cycle, 1)
 
-        # Form input kueri filter interaktif
-        param_box = QGroupBox("Konfigurasi Filter Case")
-        form = QFormLayout(param_box)
+        # Kartu konfigurasi 2 kolom yang seimbang dan bebas ruang kosong
+        config_card = QFrame()
+        config_card.setProperty("card", True)
+        cfg_cols = QHBoxLayout(config_card)
+        cfg_cols.setContentsMargins(14, 12, 14, 12)
+        cfg_cols.setSpacing(18)
 
         self.cmb_mode = QComboBox()
         self.cmb_mode.addItem("Memuat aktivitas minimal 1× (Contains)", "contains")
+        self.cmb_mode.addItem("Tidak memuat aktivitas sama sekali (Not Contains)", "not_contains")
         self.cmb_mode.addItem("Berakhir pada aktivitas (Endpoint Akhir)", "last")
         self.cmb_mode.addItem("Diawali oleh aktivitas (Endpoint Awal)", "first")
 
@@ -111,8 +116,11 @@ class Ex117Panel(BasePanel):
         if self.cmb_activity.lineEdit() is not None:
             self.cmb_activity.lineEdit().setPlaceholderText("-- Pilih atau ketik nama aktivitas --")
 
-        form.addRow("Jenis kondisi:", self.cmb_mode)
-        form.addRow("Aktivitas target:", self.cmb_activity)
+        left_form = QFormLayout()
+        left_form.setContentsMargins(0, 0, 0, 0)
+        left_form.setSpacing(8)
+        left_form.addRow("Jenis kondisi:", self.cmb_mode)
+        left_form.addRow("Aktivitas target:", self.cmb_activity)
 
         self.btn_run = QPushButton("Jalankan Filter")
         self.btn_run.setProperty("variant", "primary")
@@ -124,47 +132,77 @@ class Ex117Panel(BasePanel):
         self.btn_clear.clicked.connect(self.clear_inputs_and_results)
 
         self.lbl_status = QLabel("Belum ada log dimuat.")
-        self.lbl_status.setStyleSheet("color: palette(mid);")
+        self.lbl_status.setWordWrap(True)
+        self.lbl_status.setStyleSheet("color: #707070; font-size: 12px;")
 
         btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
         btn_row.addWidget(self.btn_run)
         btn_row.addWidget(self.btn_clear)
+        btn_row.addStretch(1)
 
-        ctrl_row = QHBoxLayout()
-        ctrl_row.addWidget(param_box, 1)
-        btn_col = QVBoxLayout()
-        btn_col.addLayout(btn_row)
-        btn_col.addWidget(self.lbl_status)
-        btn_col.addStretch(1)
-        ctrl_row.addLayout(btn_col)
+        right_col = QVBoxLayout()
+        right_col.setSpacing(6)
+        lbl_exec = QLabel("Eksekusi Filter")
+        lbl_exec.setStyleSheet("font-weight: 600; font-size: 13px; color: #1d1d1f;")
+        right_col.addWidget(lbl_exec)
+        right_col.addLayout(btn_row)
+        right_col.addWidget(self.lbl_status)
+        right_col.addStretch(1)
+
+        divider = QFrame()
+        divider.setFrameShape(QFrame.Shape.VLine)
+        divider.setStyleSheet("color: #e6e6e8;")
+
+        cfg_cols.addLayout(left_form, 6)
+        cfg_cols.addWidget(divider)
+        cfg_cols.addLayout(right_col, 4)
 
         # Kartu hasil filter
         self.card_count = _MetricCard("Jumlah Case Lolos Filter")
         self.card_pct = _MetricCard("Persentase terhadap Total Case")
         self.card_cycle = _MetricCard("Rata-rata Cycle Time Kelompok")
         cards_row = QHBoxLayout()
+        cards_row.setSpacing(10)
         cards_row.addWidget(self.card_count, 1)
         cards_row.addWidget(self.card_pct, 1)
         cards_row.addWidget(self.card_cycle, 1)
 
-        self.lbl_rule = QLabel("Pilih kondisi serta aktivitas lalu klik 'Jalankan Filter'.")
-        self.lbl_rule.setWordWrap(True)
-        self.lbl_rule.setStyleSheet("color: #707070; font-size: 12px;")
+        # Kartu putih tabel daftar case & riwayat filter sesi
+        table_card = QFrame()
+        table_card.setProperty("card", True)
+        table_lay = QVBoxLayout(table_card)
+        table_lay.setContentsMargins(12, 10, 12, 10)
+        table_lay.setSpacing(8)
 
-        # Riwayat filter sesi ini + tabel daftar case
         self.cmb_result = QComboBox()
-        self.cmb_result.setMinimumWidth(260)
+        self.cmb_result.setMinimumWidth(250)
         self.cmb_result.currentIndexChanged.connect(self._on_result_combo_changed)
+
+        self.search_case_edit = QLineEdit()
+        self.search_case_edit.setPlaceholderText("Cari Case ID pada hasil…")
+        self.search_case_edit.setClearButtonEnabled(True)
+        self.search_case_edit.setMaximumWidth(230)
+        self.search_case_edit.textChanged.connect(self._apply_case_search)
 
         self.btn_open_case = QPushButton("Buka di Case Explorer")
         self.btn_open_case.setEnabled(False)
         self.btn_open_case.clicked.connect(self._open_selected_case)
 
         table_bar = QHBoxLayout()
-        table_bar.addWidget(QLabel("Hasil filter:"))
+        table_bar.setSpacing(8)
+        lbl_hist = QLabel("Riwayat hasil:")
+        lbl_hist.setStyleSheet("font-weight: 600; font-size: 12.5px; color: #1d1d1f;")
+        table_bar.addWidget(lbl_hist)
         table_bar.addWidget(self.cmb_result)
+        table_bar.addSpacing(8)
+        table_bar.addWidget(self.search_case_edit)
         table_bar.addStretch(1)
         table_bar.addWidget(self.btn_open_case)
+
+        self.lbl_rule = QLabel("Pilih kondisi serta aktivitas lalu klik 'Jalankan Filter'.")
+        self.lbl_rule.setWordWrap(True)
+        self.lbl_rule.setStyleSheet("color: #707070; font-size: 11.5px;")
 
         self.case_model = DataFrameModel(
             headers={
@@ -175,6 +213,7 @@ class Ex117Panel(BasePanel):
         )
         self.case_table = QTableView()
         self.case_table.setModel(self.case_model)
+        self.case_table.setAlternatingRowColors(True)
         self.case_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.case_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.case_table.verticalHeader().setVisible(False)
@@ -183,15 +222,19 @@ class Ex117Panel(BasePanel):
         self.case_table.setSortingEnabled(True)
         self.case_table.doubleClicked.connect(self._on_row_double_clicked)
 
+        table_lay.addLayout(table_bar)
+        table_lay.addWidget(self.lbl_rule)
+        table_lay.addWidget(self.case_table, 1)
+
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(10)
         layout.addWidget(title_lbl)
         layout.addWidget(header)
         layout.addLayout(log_row)
-        layout.addLayout(ctrl_row)
+        layout.addWidget(config_card)
         layout.addLayout(cards_row)
-        layout.addWidget(self.lbl_rule)
-        layout.addLayout(table_bar)
-        layout.addWidget(self.case_table, 1)
+        layout.addWidget(table_card, 1)
 
     # --- Kontrak BasePanel ---------------------------------------------------------------
     def set_log(self, df: pd.DataFrame, durations: pd.Series) -> None:
@@ -242,6 +285,9 @@ class Ex117Panel(BasePanel):
         self.cmb_result.blockSignals(True)
         self.cmb_result.clear()
         self.cmb_result.blockSignals(False)
+        self.search_case_edit.blockSignals(True)
+        self.search_case_edit.clear()
+        self.search_case_edit.blockSignals(False)
         self.card_count.clear()
         self.card_pct.clear()
         self.card_cycle.clear()
@@ -326,8 +372,22 @@ class Ex117Panel(BasePanel):
         self.card_cycle.set_values(cyc_str, "Rata-rata durasi penuh case terpilih")
         self.lbl_rule.setText(f"Aturan: {res.rule_text}")
 
-        self.case_model.set_frame(res.per_case)
-        self.btn_open_case.setEnabled(len(res.per_case) > 0)
+        self._apply_case_search()
+
+    def _apply_case_search(self, _text: str = "") -> None:
+        if not self._active_code or self._active_code not in self._results:
+            self.case_model.set_frame(pd.DataFrame())
+            self.btn_open_case.setEnabled(False)
+            return
+        base = self._results[self._active_code].per_case
+        q = self.search_case_edit.text().strip()
+        if q and not base.empty:
+            mask = base["case_id"].astype(str).str.contains(q, case=False, regex=False)
+            shown = base.loc[mask].reset_index(drop=True)
+        else:
+            shown = base
+        self.case_model.set_frame(shown)
+        self.btn_open_case.setEnabled(len(shown) > 0)
 
     def _on_result_combo_changed(self, index: int) -> None:
         code = self.cmb_result.itemData(index)

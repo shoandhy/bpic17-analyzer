@@ -14,7 +14,7 @@ from typing import Any, Optional
 
 import numpy as np
 import pandas as pd
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QTimer, Qt
 from PySide6.QtGui import QBrush, QColor, QFont
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -23,7 +23,9 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QPushButton,
     QSplitter,
+    QTabWidget,
     QTableView,
     QVBoxLayout,
     QWidget,
@@ -195,6 +197,11 @@ class CaseExplorer(BasePanel):
         self._evidence_idx: dict[str, np.ndarray] = {}
         self._current_case: Optional[str] = None
         self._focus_code: Optional[str] = None
+        self._all_events_dirty: bool = False
+        self._all_search_timer = QTimer(self)
+        self._all_search_timer.setSingleShot(True)
+        self._all_search_timer.setInterval(180)
+        self._all_search_timer.timeout.connect(self._refresh_all_events_table)
         self._build_ui()
 
     # --- UI ------------------------------------------------------------------------------
@@ -265,15 +272,104 @@ class CaseExplorer(BasePanel):
         self.file_label = QLabel("Belum ada file XES dimuat.")
         self.file_label.setStyleSheet("color: palette(mid);")
 
+        # Tab 1: Inspeksi per Case
+        self.tab_per_case = QWidget()
+        per_case_lay = QVBoxLayout(self.tab_per_case)
+        per_case_lay.setContentsMargins(10, 10, 10, 10)
+        per_case_lay.setSpacing(8)
+        per_case_lay.addLayout(top)
+        per_case_lay.addWidget(splitter, 1)
+
+        # Tab 2: Semua Event Log (tabel virtual seluruh event sekaligus)
+        self.tab_all_events = self._build_all_events_tab()
+
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self.tab_per_case, "Inspeksi per Case")
+        self.tabs.addTab(self.tab_all_events, "Semua Event Log")
+        self.tabs.currentChanged.connect(self._on_tab_changed)
+
         layout = QVBoxLayout(self)
         layout.addWidget(self.file_label)
-        layout.addLayout(top)
-        layout.addWidget(splitter, 1)
+        layout.addWidget(self.tabs, 1)
 
         self.search_edit.textChanged.connect(self._on_search)
         self.source_combo.currentIndexChanged.connect(self._refresh_case_table)
         self.case_view.selectionModel().currentRowChanged.connect(self._on_case_selected)
         self._rebuild_source_combo()
+
+    def _build_all_events_tab(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setSpacing(8)
+
+        self.all_case_search = QLineEdit()
+        self.all_case_search.setPlaceholderText("Cari Case ID…")
+        self.all_case_search.setClearButtonEnabled(True)
+        self.all_case_search.textChanged.connect(lambda _t: self._all_search_timer.start())
+
+        self.all_activity_combo = QComboBox()
+        self.all_activity_combo.setMinimumWidth(210)
+        self.all_activity_combo.addItem("Semua aktivitas", "")
+        self.all_activity_combo.currentIndexChanged.connect(lambda _i: self._refresh_all_events_table())
+
+        self.all_lifecycle_combo = QComboBox()
+        self.all_lifecycle_combo.setMinimumWidth(160)
+        self.all_lifecycle_combo.addItem("Semua lifecycle", "")
+        self.all_lifecycle_combo.currentIndexChanged.connect(lambda _i: self._refresh_all_events_table())
+
+        self.btn_clear_all_events = QPushButton("Clear")
+        self.btn_clear_all_events.clicked.connect(self.clear_all_events_filters)
+
+        self.all_events_count_label = QLabel("0 / 0 event")
+
+        bar = QHBoxLayout()
+        bar.addWidget(QLabel("Case ID:"))
+        bar.addWidget(self.all_case_search, 1)
+        bar.addWidget(QLabel("Aktivitas:"))
+        bar.addWidget(self.all_activity_combo)
+        bar.addWidget(QLabel("Lifecycle:"))
+        bar.addWidget(self.all_lifecycle_combo)
+        bar.addWidget(self.btn_clear_all_events)
+        bar.addWidget(self.all_events_count_label)
+
+        self.all_events_model = DataFrameModel(
+            headers={
+                "orig_idx": "# File",
+                "case_id": "Case ID",
+                "event_pos": "Pos",
+                "timestamp": "Timestamp (UTC)",
+                "activity": "Aktivitas",
+                "lifecycle": "Lifecycle",
+                "resource": "Resource",
+            },
+            na_text={"resource": "(kosong)", "lifecycle": "(tidak ada)"},
+        )
+        self.all_events_view = QTableView()
+        self.all_events_view.setModel(self.all_events_model)
+        self.all_events_view.setAlternatingRowColors(True)
+        self.all_events_view.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.all_events_view.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.all_events_view.setWordWrap(False)
+        v_hdr = self.all_events_view.verticalHeader()
+        v_hdr.setVisible(False)
+        v_hdr.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        v_hdr.setDefaultSectionSize(28)
+        h_hdr = self.all_events_view.horizontalHeader()
+        h_hdr.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        h_hdr.setStretchLastSection(True)
+        self.all_events_view.setSortingEnabled(True)
+        self.all_events_view.doubleClicked.connect(self._on_all_event_double_clicked)
+
+        hint = QLabel(
+            "Klik dua kali baris event mana pun untuk melompat ke rincian lengkap case tersebut di tab Inspeksi per Case."
+        )
+        hint.setStyleSheet("color: palette(mid); font-size: 12px;")
+
+        lay.addLayout(bar)
+        lay.addWidget(self.all_events_view, 1)
+        lay.addWidget(hint)
+        return page
 
     # --- Kontrak panel -------------------------------------------------------------------
     def set_log(self, df: pd.DataFrame, durations: pd.Series) -> None:
@@ -288,6 +384,10 @@ class CaseExplorer(BasePanel):
         cases[DURATION_NAME] = cases["case_id"].map(dur)
         self._all_cases = cases.sort_values("case_id", kind="stable").reset_index(drop=True)
         self._durations_by_case = self._all_cases.set_index("case_id")[DURATION_NAME]
+        self._populate_all_events_filters(df)
+        self._all_events_dirty = True
+        if self.tabs.currentIndex() == 1 or len(df) <= 100_000:
+            self._refresh_all_events_table()
         self.set_results([])
         self._clear_details("Log dimuat. Pilih case di kiri untuk melihat urutan event.")
 
@@ -342,6 +442,7 @@ class CaseExplorer(BasePanel):
         if self.search_edit.text() and self.search_edit.text().lower() not in case_id.lower():
             self.search_edit.clear()
         self._focus_code = result.code if result is not None else None
+        self.tabs.setCurrentIndex(0)
         self._select_case_row(case_id)
         self._render_case(case_id)
 
@@ -457,3 +558,106 @@ class CaseExplorer(BasePanel):
         self.event_view.resizeColumnsToContents()
         self.case_header.setText(message)
         self.membership_label.setText("")
+
+    # --- Tab Semua Event Log -------------------------------------------------------------
+    def _on_tab_changed(self, index: int) -> None:
+        if index == 1 and self._all_events_dirty:
+            self._refresh_all_events_table()
+
+    def _populate_all_events_filters(self, df: pd.DataFrame) -> None:
+        has_data = df is not None and not df.empty
+        activities = sorted({str(a) for a in df["activity"].dropna().unique()}) if has_data else []
+        lifecycles = (
+            sorted({str(v).strip() for v in df["lifecycle"].dropna().unique() if str(v).strip()})
+            if has_data and "lifecycle" in df.columns
+            else []
+        )
+
+        self.all_case_search.blockSignals(True)
+        self.all_case_search.clear()
+        self.all_case_search.blockSignals(False)
+
+        self.all_activity_combo.blockSignals(True)
+        self.all_activity_combo.clear()
+        self.all_activity_combo.addItem("Semua aktivitas", "")
+        for act in activities:
+            self.all_activity_combo.addItem(act, act)
+        self.all_activity_combo.setCurrentIndex(0)
+        self.all_activity_combo.blockSignals(False)
+
+        self.all_lifecycle_combo.blockSignals(True)
+        self.all_lifecycle_combo.clear()
+        self.all_lifecycle_combo.addItem("Semua lifecycle", "")
+        for lc in lifecycles:
+            self.all_lifecycle_combo.addItem(lc, lc)
+        self.all_lifecycle_combo.setCurrentIndex(0)
+        self.all_lifecycle_combo.blockSignals(False)
+
+    def clear_all_events_filters(self) -> None:
+        self._all_search_timer.stop()
+        self.all_case_search.blockSignals(True)
+        self.all_case_search.clear()
+        self.all_case_search.blockSignals(False)
+        self.all_activity_combo.blockSignals(True)
+        self.all_activity_combo.setCurrentIndex(0)
+        self.all_activity_combo.blockSignals(False)
+        self.all_lifecycle_combo.blockSignals(True)
+        self.all_lifecycle_combo.setCurrentIndex(0)
+        self.all_lifecycle_combo.blockSignals(False)
+        self._refresh_all_events_table()
+
+    def _refresh_all_events_table(self) -> None:
+        self._all_search_timer.stop()
+        self._all_events_dirty = False
+        if self._df is None or self._df.empty:
+            self.all_events_model.set_frame(pd.DataFrame())
+            self.all_events_count_label.setText("0 / 0 event")
+            return
+
+        base = self._df
+        total = len(base)
+        mask = np.ones(total, dtype=bool)
+
+        case_q = self.all_case_search.text().strip()
+        if case_q:
+            mask &= base["case_id"].astype(str).str.contains(case_q, case=False, regex=False).to_numpy()
+
+        act_q = str(self.all_activity_combo.currentData() or "")
+        if act_q:
+            mask &= (base["activity"].to_numpy() == act_q)
+
+        lc_q = str(self.all_lifecycle_combo.currentData() or "")
+        if lc_q and "lifecycle" in base.columns:
+            mask &= (base["lifecycle"].astype(str).str.lower().to_numpy() == lc_q.lower())
+
+        preferred = ["orig_idx", "case_id", "event_pos", "timestamp", "activity", "lifecycle", "resource"]
+        ordered_cols = [c for c in preferred if c in base.columns] + [
+            c for c in base.columns if c not in preferred
+        ]
+        filtered = base.loc[mask, ordered_cols] if not mask.all() else base[ordered_cols]
+
+        prev_cols = self.all_events_model.columnCount()
+        self.all_events_model.set_frame(filtered)
+        if prev_cols != len(ordered_cols):
+            widths = {
+                "orig_idx": 75,
+                "case_id": 155,
+                "event_pos": 60,
+                "timestamp": 205,
+                "activity": 230,
+                "lifecycle": 110,
+                "resource": 135,
+            }
+            for i, col in enumerate(ordered_cols):
+                self.all_events_view.setColumnWidth(i, widths.get(col, 140))
+
+        self.all_events_count_label.setText(f"{len(filtered):,} / {total:,} event")
+
+    def _on_all_event_double_clicked(self, index: QModelIndex) -> None:
+        if not index.isValid():
+            return
+        frame = self.all_events_model.frame()
+        if "case_id" not in frame.columns or index.row() >= len(frame):
+            return
+        case_id = str(frame.iloc[index.row()]["case_id"])
+        self.show_case(case_id)

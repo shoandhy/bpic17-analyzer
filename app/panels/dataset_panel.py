@@ -13,7 +13,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
-    QGroupBox,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.panels.base import BasePanel
-from app.theme import INK, LAUNCH_ORANGE, SLATE
+from app.theme import INK, SLATE
 from app.worker import run_in_background
 from core.durations import compute_case_durations
 from core.loaded_log import LoadedLog
@@ -52,73 +52,150 @@ class DatasetPanel(BasePanel):
         self._loaded: Optional[LoadedLog] = None
         self._active_worker = None
 
-        kicker = QLabel("F01 & F08 · IMPOR & VALIDASI EVENT LOG")
-        kicker.setStyleSheet(f"color: {LAUNCH_ORANGE}; font-size: 11px; font-weight: 600;")
-        heading = QLabel("Dataset & Status Impor XES")
-        heading.setStyleSheet(f"color: {INK}; font-size: 22px; font-weight: 600;")
+        heading = QLabel("Impor & Validasi Event Log XES")
+        heading.setStyleSheet(f"color: {INK}; font-size: 20px; font-weight: 700;")
         subtitle = QLabel(
-            "Impor event log XES (Sepsis Cases, BPIC17, atau log XES umum), "
-            "validasi atribut wajib (case_id, activity, timestamp), dan ringkasan atribut."
+            "Muat berkas event log standar IEEE XES (.xes / .xes.gz), periksa kelengkapan skema wajib "
+            "(Case ID, aktivitas, timestamp UTC), serta tinjau daftar atribut yang tersedia."
         )
-        subtitle.setStyleSheet(f"color: {SLATE}; font-size: 13px;")
+        subtitle.setStyleSheet(f"color: {SLATE}; font-size: 12.5px;")
         subtitle.setWordWrap(True)
 
-        action_row = QHBoxLayout()
+        # --- Kartu banner file aktif + tombol impor ---
+        banner_card = QFrame()
+        banner_card.setProperty("card", True)
+        banner_lay = QHBoxLayout(banner_card)
+        banner_lay.setContentsMargins(16, 14, 16, 14)
+        banner_lay.setSpacing(16)
+
+        file_info_col = QVBoxLayout()
+        file_info_col.setSpacing(3)
+        lbl_file_cap = QLabel("Berkas Event Log Aktif")
+        lbl_file_cap.setStyleSheet(f"color: {SLATE}; font-size: 11.5px; font-weight: 600;")
+        self.lbl_file = QLabel("Belum ada file XES dimuat")
+        self.lbl_file.setStyleSheet(f"color: {INK}; font-size: 15px; font-weight: 700;")
+        self.lbl_file.setWordWrap(True)
+        self.lbl_status = QLabel("Klik 'Impor File XES…' atau menu File → Buka XES… (Ctrl+O) untuk memulai.")
+        self.lbl_status.setStyleSheet(f"color: {SLATE}; font-size: 12px;")
+        self.lbl_status.setWordWrap(True)
+        file_info_col.addWidget(lbl_file_cap)
+        file_info_col.addWidget(self.lbl_file)
+        file_info_col.addWidget(self.lbl_status)
+
         self.btn_import = QPushButton("Impor File XES…")
         self.btn_import.setProperty("variant", "primary")
+        self.btn_import.setMinimumWidth(155)
+        self.btn_import.setMinimumHeight(34)
         self.btn_import.clicked.connect(self._on_import_clicked)
-        action_row.addWidget(self.btn_import)
-        action_row.addStretch(1)
 
-        self.lbl_file = QLabel("Belum ada file XES dimuat")
-        self.lbl_file.setWordWrap(True)
-        self.lbl_status = QLabel("Menunggu impor file XES (tombol Impor atau File → Buka XES…)")
-        self.lbl_status.setWordWrap(True)
-        self.lbl_validation = QLabel("-")
-        self.lbl_validation.setWordWrap(True)
+        banner_lay.addLayout(file_info_col, 1)
+        banner_lay.addWidget(self.btn_import, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        # --- 3 Kartu KPI Utama (Jumlah Case, Jumlah Event, Aktivitas Unik) ---
         self.lbl_cases = QLabel("-")
         self.lbl_events = QLabel("-")
         self.lbl_activities = QLabel("-")
+        kpi_row = QHBoxLayout()
+        kpi_row.setSpacing(12)
+        for title_txt, val_lbl, sub_txt in (
+            ("Jumlah Case Unik", self.lbl_cases, "Instance proses (case:concept:name)"),
+            ("Jumlah Total Event", self.lbl_events, "Seluruh baris kejadian di dalam log"),
+            ("Aktivitas Unik", self.lbl_activities, "Variasi nama aktivitas (concept:name)"),
+        ):
+            kpi_card = QFrame()
+            kpi_card.setProperty("card", True)
+            k_lay = QVBoxLayout(kpi_card)
+            k_lay.setContentsMargins(16, 12, 16, 12)
+            k_lay.setSpacing(3)
+            t_lbl = QLabel(title_txt)
+            t_lbl.setStyleSheet(f"color: {SLATE}; font-size: 12px; font-weight: 600;")
+            val_lbl.setStyleSheet(f"color: {INK}; font-size: 22px; font-weight: 700;")
+            s_lbl = QLabel(sub_txt)
+            s_lbl.setStyleSheet(f"color: {SLATE}; font-size: 11px;")
+            k_lay.addWidget(t_lbl)
+            k_lay.addWidget(val_lbl)
+            k_lay.addWidget(s_lbl)
+            kpi_row.addWidget(kpi_card, 1)
+
+        # --- Baris bawah 2 kolom kartu sejajar: Kiri = Validasi & Peringatan, Kanan = Daftar Atribut ---
+        self.lbl_validation = QLabel("-")
+        self.lbl_validation.setWordWrap(True)
+        self.lbl_validation.setStyleSheet(f"color: {INK}; font-weight: 600;")
         self.lbl_timerange = QLabel("-")
+        self.lbl_timerange.setWordWrap(True)
         self.lbl_lifecycle = QLabel("-")
+        self.lbl_lifecycle.setWordWrap(True)
         self.lbl_resource = QLabel("-")
+        self.lbl_resource.setWordWrap(True)
 
-        info_box = QGroupBox("Informasi Dataset Aktif")
-        form = QFormLayout(info_box)
+        left_card = QFrame()
+        left_card.setProperty("card", True)
+        left_lay = QVBoxLayout(left_card)
+        left_lay.setContentsMargins(16, 14, 16, 14)
+        left_lay.setSpacing(10)
+
+        lbl_val_heading = QLabel("Validasi Skema & Atribut Standar")
+        lbl_val_heading.setStyleSheet(f"color: {INK}; font-size: 14px; font-weight: 700;")
+        left_lay.addWidget(lbl_val_heading)
+
+        form = QFormLayout()
         form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+        form.setContentsMargins(0, 2, 0, 2)
+        form.setHorizontalSpacing(16)
         form.setVerticalSpacing(10)
-        form.addRow("Nama file:", self.lbl_file)
-        form.addRow("Status:", self.lbl_status)
-        form.addRow("Validasi skema wajib:", self.lbl_validation)
-        form.addRow("Jumlah case:", self.lbl_cases)
-        form.addRow("Jumlah event:", self.lbl_events)
-        form.addRow("Jumlah aktivitas unik:", self.lbl_activities)
-        form.addRow("Rentang waktu (UTC):", self.lbl_timerange)
-        form.addRow("Atribut lifecycle:transition:", self.lbl_lifecycle)
-        form.addRow("Atribut org:resource:", self.lbl_resource)
+        for row_title, widget in (
+            ("Skema wajib:", self.lbl_validation),
+            ("Rentang waktu (UTC):", self.lbl_timerange),
+            ("Atribut lifecycle:", self.lbl_lifecycle),
+            ("Atribut resource:", self.lbl_resource),
+        ):
+            r_lbl = QLabel(row_title)
+            r_lbl.setStyleSheet(f"color: {SLATE}; font-weight: 600;")
+            form.addRow(r_lbl, widget)
+        left_lay.addLayout(form)
 
-        attr_box = QGroupBox("Atribut Event Tersedia")
-        attr_layout = QVBoxLayout(attr_box)
-        self.attr_list = QListWidget()
-        attr_layout.addWidget(self.attr_list)
+        sep = QFrame()
+        sep.setFrameShape(QFrame.Shape.HLine)
+        sep.setStyleSheet("color: #e6e6e8;")
+        left_lay.addWidget(sep)
 
-        warn_box = QGroupBox("Peringatan Impor")
-        warn_layout = QVBoxLayout(warn_box)
+        lbl_warn_heading = QLabel("Peringatan & Catatan Impor")
+        lbl_warn_heading.setStyleSheet(f"color: {INK}; font-size: 13px; font-weight: 700;")
         self.lbl_warnings = QLabel("Tidak ada peringatan.")
-        self.lbl_warnings.setStyleSheet(f"color: {SLATE};")
+        self.lbl_warnings.setStyleSheet(f"color: {SLATE}; font-size: 12px;")
         self.lbl_warnings.setWordWrap(True)
-        warn_layout.addWidget(self.lbl_warnings)
+        left_lay.addWidget(lbl_warn_heading)
+        left_lay.addWidget(self.lbl_warnings)
+        left_lay.addStretch(1)
+
+        right_card = QFrame()
+        right_card.setProperty("card", True)
+        right_lay = QVBoxLayout(right_card)
+        right_lay.setContentsMargins(16, 14, 16, 14)
+        right_lay.setSpacing(8)
+        lbl_attr_heading = QLabel("Daftar Atribut Event Tersedia")
+        lbl_attr_heading.setStyleSheet(f"color: {INK}; font-size: 14px; font-weight: 700;")
+        lbl_attr_sub = QLabel("Seluruh kolom/atribut event yang terdeteksi pada berkas XES:")
+        lbl_attr_sub.setStyleSheet(f"color: {SLATE}; font-size: 11.5px;")
+        self.attr_list = QListWidget()
+        self.attr_list.setAlternatingRowColors(True)
+        right_lay.addWidget(lbl_attr_heading)
+        right_lay.addWidget(lbl_attr_sub)
+        right_lay.addWidget(self.attr_list, 1)
+
+        bottom_row = QHBoxLayout()
+        bottom_row.setSpacing(12)
+        bottom_row.addWidget(left_card, 6)
+        bottom_row.addWidget(right_card, 5)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 12, 16, 12)
-        layout.setSpacing(12)
-        layout.addWidget(kicker)
+        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(10)
         layout.addWidget(heading)
         layout.addWidget(subtitle)
-        layout.addLayout(action_row)
-        layout.addWidget(info_box)
-        layout.addWidget(attr_box, 1)
-        layout.addWidget(warn_box)
+        layout.addWidget(banner_card)
+        layout.addLayout(kpi_row)
+        layout.addLayout(bottom_row, 1)
 
     def _on_import_clicked(self) -> None:
         win = self.window()

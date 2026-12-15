@@ -16,10 +16,10 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFormLayout,
     QFrame,
-    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QPushButton,
     QSpinBox,
@@ -37,12 +37,15 @@ from core.result import AnalysisResult
 
 
 class _SummaryCard(QFrame):
-    """Kartu ringkasan metrik."""
+    """Kartu ringkasan metrik (bisa diklik untuk berpindah tab)."""
 
-    def __init__(self, heading: str, parent=None) -> None:
+    def __init__(self, heading: str, on_click=None, parent=None) -> None:
         super().__init__(parent)
+        self._on_click = on_click
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setProperty("card", True)
+        if on_click is not None:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.lbl_heading = QLabel(heading)
         self.lbl_heading.setStyleSheet("color: #707070; font-size: 12px; font-weight: 600;")
         self.lbl_value = QLabel("—")
@@ -57,6 +60,16 @@ class _SummaryCard(QFrame):
         lay.addWidget(self.lbl_heading)
         lay.addWidget(self.lbl_value)
         lay.addWidget(self.lbl_sub, 1)
+
+    def set_selected(self, selected: bool) -> None:
+        self.setProperty("selected", bool(selected))
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+    def mousePressEvent(self, event) -> None:
+        if self._on_click is not None:
+            self._on_click()
+        super().mousePressEvent(event)
 
     def set_values(self, value: str, sub: str = "") -> None:
         self.lbl_value.setText(value)
@@ -90,21 +103,24 @@ class Ex1115_1118Panel(BasePanel):
         title_lbl = QLabel("Analisis Pengulangan Aktivitas & Konsistensi Resource")
         title_lbl.setStyleSheet("font-size: 20px; font-weight: 700; color: #1d1d1f;")
         subtitle_lbl = QLabel(
-            "Pilih aktivitas, status lifecycle (opsional), dan jumlah minimal pengulangan untuk "
-            "menemukan case dengan pengerjaan berulang (lintas resource maupun oleh resource yang sama)."
+            "Pilih aktivitas, filter status lifecycle (opsional), dan batas minimal pengulangan "
+            "untuk menemukan case dengan pengerjaan berulang (lintas resource maupun oleh resource identik)."
         )
         subtitle_lbl.setWordWrap(True)
-        subtitle_lbl.setStyleSheet("color: #707070; font-size: 13px;")
+        subtitle_lbl.setStyleSheet("color: #707070; font-size: 12.5px;")
         root_layout.addWidget(title_lbl)
         root_layout.addWidget(subtitle_lbl)
 
-        # Konfigurasi parameter interaktif
-        param_box = QGroupBox("Konfigurasi Filter Pengulangan")
-        form = QFormLayout(param_box)
+        # Kartu konfigurasi 2 kolom yang seimbang dan bebas ruang kosong
+        config_card = QFrame()
+        config_card.setProperty("card", True)
+        cfg_cols = QHBoxLayout(config_card)
+        cfg_cols.setContentsMargins(14, 12, 14, 12)
+        cfg_cols.setSpacing(18)
 
         self._activity_input = QComboBox()
         self._activity_input.setEditable(True)
-        self._activity_input.setMinimumWidth(240)
+        self._activity_input.setMinimumWidth(220)
         if self._activity_input.lineEdit() is not None:
             self._activity_input.lineEdit().setPlaceholderText("-- Pilih atau ketik nama aktivitas --")
 
@@ -115,16 +131,27 @@ class Ex1115_1118Panel(BasePanel):
         self._min_count_spin.setRange(1, 999)
         self._min_count_spin.setSuffix(" kali")
         self._min_count_spin.setValue(2)
+        self._min_count_spin.setMinimumWidth(120)
 
         self._resource_mode_combo = QComboBox()
-        self._resource_mode_combo.addItem("Semua resource (total pengulangan di case)", "any")
-        self._resource_mode_combo.addItem("Resource identik dalam satu case (abaikan resource kosong)", "same")
         self._resource_mode_combo.addItem("Bandingkan keduanya sekaligus", "both")
+        self._resource_mode_combo.addItem("Semua resource (total pengulangan di case)", "any")
+        self._resource_mode_combo.addItem("Resource identik dalam satu case (abaikan kosong)", "same")
 
-        form.addRow("Aktivitas target:", self._activity_input)
-        form.addRow("Filter lifecycle:", self._lifecycle_combo)
-        form.addRow("Minimal kemunculan (≥):", self._min_count_spin)
-        form.addRow("Mode resource:", self._resource_mode_combo)
+        left_form = QFormLayout()
+        left_form.setContentsMargins(0, 0, 0, 0)
+        left_form.setSpacing(8)
+        left_form.addRow("Aktivitas target:", self._activity_input)
+        left_form.addRow("Filter lifecycle:", self._lifecycle_combo)
+        left_form.addRow("Minimal kemunculan (≥):", self._min_count_spin)
+
+        right_col = QVBoxLayout()
+        right_col.setSpacing(8)
+        right_form = QFormLayout()
+        right_form.setContentsMargins(0, 0, 0, 0)
+        right_form.setSpacing(8)
+        right_form.addRow("Mode resource:", self._resource_mode_combo)
+        right_col.addLayout(right_form)
 
         self._run_btn = QPushButton("Jalankan Analisis")
         self._run_btn.setProperty("variant", "primary")
@@ -137,59 +164,86 @@ class Ex1115_1118Panel(BasePanel):
 
         self._status_label = QLabel("Belum ada log dimuat.")
         self._status_label.setWordWrap(True)
-        self._status_label.setStyleSheet("color: palette(mid);")
+        self._status_label.setStyleSheet("color: #707070; font-size: 12px;")
 
         btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
         btn_row.addWidget(self._run_btn)
         btn_row.addWidget(self._clear_btn)
+        btn_row.addStretch(1)
+        right_col.addLayout(btn_row)
+        right_col.addWidget(self._status_label)
+        right_col.addStretch(1)
 
-        ctrl_row = QHBoxLayout()
-        ctrl_row.addWidget(param_box, 1)
-        btn_col = QVBoxLayout()
-        btn_col.addLayout(btn_row)
-        btn_col.addWidget(self._status_label)
-        btn_col.addStretch(1)
-        ctrl_row.addLayout(btn_col)
-        root_layout.addLayout(ctrl_row)
+        divider = QFrame()
+        divider.setFrameShape(QFrame.Shape.VLine)
+        divider.setStyleSheet("color: #e6e6e8;")
 
-        # Kartu ringkasan hasil
-        self._card_any = _SummaryCard("Pengulangan per Case (Lintas Resource)")
-        self._card_same = _SummaryCard("Pengulangan oleh Resource Sama")
+        cfg_cols.addLayout(left_form, 5)
+        cfg_cols.addWidget(divider)
+        cfg_cols.addLayout(right_col, 5)
+        root_layout.addWidget(config_card)
+
+        # Kartu ringkasan hasil (klik untuk pindah tab terkait)
+        self._card_any = _SummaryCard(
+            "Pengulangan per Case (Lintas Resource)",
+            on_click=lambda: self._tabs.setCurrentIndex(0),
+        )
+        self._card_same = _SummaryCard(
+            "Pengulangan oleh Resource Sama",
+            on_click=lambda: self._tabs.setCurrentIndex(1),
+        )
         cards_row = QHBoxLayout()
+        cards_row.setSpacing(10)
         cards_row.addWidget(self._card_any, 1)
         cards_row.addWidget(self._card_same, 1)
         root_layout.addLayout(cards_row)
 
-        # Tab tabel hasil
+        # Bar aksi tabel + Tab hasil (QTabWidget::pane sudah berupa kartu putih)
+        self._case_filter_edit = QLineEdit()
+        self._case_filter_edit.setPlaceholderText("Cari Case ID pada tabel hasil…")
+        self._case_filter_edit.setClearButtonEnabled(True)
+        self._case_filter_edit.setMinimumWidth(240)
+        self._case_filter_edit.setMaximumWidth(300)
+        self._case_filter_edit.textChanged.connect(self._apply_table_filter)
+
+        self._open_case_btn = QPushButton("Buka di Case Explorer")
+        self._open_case_btn.setEnabled(False)
+        self._open_case_btn.clicked.connect(self._emit_open_selected_case)
+
         self._tabs = QTabWidget()
         self._tab_any, self._table_any, self._rule_any = self._create_result_tab()
         self._tab_same, self._table_same, self._rule_same = self._create_result_tab()
         self._tabs.addTab(self._tab_any, "Lintas Resource (Level Case)")
         self._tabs.addTab(self._tab_same, "Oleh Resource Sama")
-        self._tabs.currentChanged.connect(lambda _i: self._update_open_case_button())
-        root_layout.addWidget(self._tabs, stretch=1)
+        self._tabs.currentChanged.connect(self._on_tab_changed)
 
-        # Baris aksi buka Case Explorer
-        action_layout = QHBoxLayout()
-        self._open_case_btn = QPushButton("Buka Case di Explorer")
-        self._open_case_btn.setEnabled(False)
-        self._open_case_btn.clicked.connect(self._emit_open_selected_case)
-        action_layout.addWidget(self._open_case_btn)
-        action_layout.addStretch()
-        root_layout.addLayout(action_layout)
+        toolbar_row = QHBoxLayout()
+        toolbar_row.setSpacing(8)
+        toolbar_row.addWidget(QLabel("Filter hasil:"))
+        toolbar_row.addWidget(self._case_filter_edit)
+        toolbar_row.addStretch(1)
+        toolbar_row.addWidget(self._open_case_btn)
+
+        root_layout.addLayout(toolbar_row)
+        root_layout.addWidget(self._tabs, stretch=1)
+        self._sync_card_selection()
 
     def _create_result_tab(self) -> tuple[QWidget, QTableWidget, QLabel]:
         tab = QWidget()
+        tab.setStyleSheet("background-color: #ffffff;")
         layout = QVBoxLayout(tab)
-        layout.setContentsMargins(6, 6, 6, 6)
-        layout.setSpacing(6)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(8)
 
         rule_lbl = QLabel("Pilih parameter di atas lalu klik 'Jalankan Analisis'.")
         rule_lbl.setWordWrap(True)
-        rule_lbl.setStyleSheet("color: #707070; font-size: 12px;")
+        rule_lbl.setStyleSheet("color: #707070; font-size: 11.5px;")
         layout.addWidget(rule_lbl)
 
         table = QTableWidget(0, 0)
+        table.setAlternatingRowColors(True)
+        table.verticalHeader().setVisible(False)
         table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -200,6 +254,27 @@ class Ex1115_1118Panel(BasePanel):
         layout.addWidget(table, stretch=1)
 
         return tab, table, rule_lbl
+
+    def _on_tab_changed(self, _index: int) -> None:
+        self._sync_card_selection()
+        self._apply_table_filter(self._case_filter_edit.text())
+        self._update_open_case_button()
+
+    def _sync_card_selection(self) -> None:
+        idx = self._tabs.currentIndex()
+        self._card_any.set_selected(idx == 0)
+        self._card_same.set_selected(idx == 1)
+
+    def _apply_table_filter(self, query: str) -> None:
+        q = query.strip().lower()
+        for tbl in (self._table_any, self._table_same):
+            for r in range(tbl.rowCount()):
+                if not q:
+                    tbl.setRowHidden(r, False)
+                else:
+                    item = tbl.item(r, 0)
+                    txt = (item.text() if item is not None else "").lower()
+                    tbl.setRowHidden(r, q not in txt)
 
     def _populate_lifecycle_combo(self, df: pd.DataFrame) -> None:
         lifecycles: list[str] = []
@@ -261,6 +336,9 @@ class Ex1115_1118Panel(BasePanel):
         self._results.clear()
         self._code_any = None
         self._code_same = None
+        self._case_filter_edit.blockSignals(True)
+        self._case_filter_edit.clear()
+        self._case_filter_edit.blockSignals(False)
         self._card_any.clear()
         self._card_same.clear()
         for tbl in (self._table_any, self._table_same):
@@ -397,6 +475,7 @@ class Ex1115_1118Panel(BasePanel):
         elif res_mode == "any":
             self._tabs.setCurrentIndex(0)
 
+        self._apply_table_filter(self._case_filter_edit.text())
         self._status_label.setText("Analisis selesai dijalankan.")
         self._update_open_case_button()
         if emitted:

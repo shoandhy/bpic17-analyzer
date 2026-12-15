@@ -648,15 +648,20 @@ class MainWindow(QMainWindow):
                     on_success=lambda out: self.add_results([x for x in out[:2] if x is not None]),
                 )
                 continue
-            if r is not None and code.startswith("SEQ") and self._df is not None and self._durations is not None:
+            if r is not None and (code.startswith("SEQ") or code.startswith("DIR")) and self._df is not None and self._durations is not None:
                 from app.panels.ex1122_panel import Ex1122Panel
-                scope_col = code.split(":", 1)[0][4:] if code.startswith("SEQ.") else None
+                steps = list(
+                    r.params.get("steps")
+                    or [r.params.get("first_activity", ""), r.params.get("then_activity", "")]
+                )
+                relation = str(r.params.get("relation", "eventually"))
+                scope_col = r.params.get("scope_col")
                 self.run_background_task(
                     Ex1122Panel._compute_sequence,
                     self._df,
                     self._durations,
-                    str(r.params.get("first_activity", "")),
-                    str(r.params.get("then_activity", "")),
+                    steps,
+                    relation,
                     scope_col,
                     busy_message=f"Menjalankan ulang {code}…",
                     on_success=self.add_results,

@@ -91,3 +91,20 @@ def test_ex117_panel_runs_and_emits_signals(qtbot, tiny_log, tiny_durs):
         panel._on_row_double_clicked(idx)
     assert open_blocker.args[1] == "FLT.last:O_Cancelled"
     assert open_blocker.args[0] in EXPECTED["11.7E"]
+
+
+def test_ex117_not_contains_filter_complement(qtbot, tiny_log, tiny_durs):
+    res_yes = ex_11_7.run_single_filter(tiny_log, tiny_durs, mode="contains", activity="O_Accepted")
+    res_no = ex_11_7.run_single_filter(tiny_log, tiny_durs, mode="not_contains", activity="O_Accepted")
+    assert set(res_yes.case_ids).isdisjoint(res_no.case_ids)
+    assert res_yes.n_cases + res_no.n_cases == res_yes.denominator
+    assert res_no.code == "FLT.not_contains:O_Accepted"
+
+    panel = Ex117Panel()
+    qtbot.addWidget(panel)
+    panel.set_log(tiny_log, tiny_durs)
+    panel.cmb_mode.setCurrentIndex(panel.cmb_mode.findData("not_contains"))
+    panel.cmb_activity.setCurrentText("O_Accepted")
+    with qtbot.waitSignal(panel.results_ready, timeout=5000) as blocker:
+        panel.run_analysis()
+    assert blocker.args[0][0].n_cases == res_no.n_cases

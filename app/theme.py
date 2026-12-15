@@ -244,9 +244,16 @@ QSpinBox, QDoubleSpinBox {{
     background-color: {GALLERY_WHITE};
     color: {INK};
     border: 1px solid {STEEL};
-    border-radius: 10px;
-    padding: 4px 26px 4px 10px;
+    border-radius: 12px;
+    padding: 4px 26px 4px 12px;
     min-height: 22px;
+}}
+QSpinBox QLineEdit, QDoubleSpinBox QLineEdit {{
+    border: none;
+    background: transparent;
+    padding: 0px;
+    margin: 0px;
+    min-height: 0px;
 }}
 QSpinBox::up-button, QDoubleSpinBox::up-button {{
     subcontrol-origin: border;
