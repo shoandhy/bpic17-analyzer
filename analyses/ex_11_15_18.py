@@ -127,7 +127,10 @@ def run(df: pd.DataFrame, durations: pd.Series, **params) -> list[AnalysisResult
     denominator = len(all_case_ids)
 
     resolved_lc = _resolve_complete_lifecycle(df, complete_lc_param)
-    comp_df = complete_events(df, target_activity, resolved_lc)
+    # Teruskan parameter mentah: complete_events me-resolve sendiri. Meneruskan
+    # resolved_lc (None untuk "Semua status") membuat None di-resolve ulang menjadi
+    # 'complete' sehingga filter "Semua status" tidak pernah berlaku.
+    comp_df = complete_events(df, target_activity, complete_lc_param)
     if not comp_df.empty and "case_id" in comp_df.columns:
         comp_df = comp_df.copy()
         comp_df["case_id"] = comp_df["case_id"].astype(str)
@@ -135,7 +138,7 @@ def run(df: pd.DataFrame, durations: pd.Series, **params) -> list[AnalysisResult
     lc_desc = (
         f"lifecycle == '{resolved_lc}' (setelah normalisasi lowercase oleh loader)"
         if resolved_lc is not None
-        else "seluruh event aktivitas target (kolom lifecycle tidak tersedia / 'complete' tidak ditemukan)"
+        else "status lifecycle apa pun (semua event aktivitas target dihitung)"
     )
 
     # --- 11.15 ---

@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from analyses.ex_11_7 import resolve_activity
 from analyses import ex_11_22, optional
 from app.panels.base import BasePanel
 from app.panels.case_explorer import DataFrameModel
@@ -501,9 +502,9 @@ class Ex1122Panel(BasePanel):
     def run_analysis(self) -> None:
         if self._df is None or self._durations is None or self._running_seq:
             return
-        first_act = self.cmb_first.currentText().strip()
-        then_act = self.cmb_then.currentText().strip()
-        if not first_act or not then_act:
+        first_act = resolve_activity(self._df, self.cmb_first.currentText())
+        then_act = resolve_activity(self._df, self.cmb_then.currentText())
+        if not first_act.strip() or not then_act.strip():
             QMessageBox.information(
                 self,
                 "Aktivitas belum lengkap",
@@ -753,8 +754,8 @@ class Ex1122Panel(BasePanel):
         self._running_opt = True
         self.btn_run_opt.setEnabled(False)
         threshold = float(self.spin_threshold.value())
-        act1 = self.cmb_opt_act1.currentText().strip() or None
-        act2 = self.cmb_opt_act2.currentText().strip() or None
+        act1 = resolve_activity(self._df, self.cmb_opt_act1.currentText()) if self.cmb_opt_act1.currentText().strip() else None
+        act2 = resolve_activity(self._df, self.cmb_opt_act2.currentText()) if self.cmb_opt_act2.currentText().strip() else None
         if act1:
             self.compare_model._headers["accepted_rate_pct"] = f"{act1} (%)"
         if act2:

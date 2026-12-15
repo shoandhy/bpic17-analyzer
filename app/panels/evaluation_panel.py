@@ -143,6 +143,10 @@ class EvaluationPanel(BasePanel):
     def set_log(self, df: pd.DataFrame, durations: pd.Series) -> None:
         self._df = df
         self._durations = durations
+        # Model lama ditemukan dari log sebelumnya: buang agar tidak dievaluasi pada log baru.
+        self._net = self._im = self._fm = None
+        self._model_name = ""
+        self.lbl_model_info.setText("Model aktif: belum ada model Petri net.")
         self.reset()
         self._update_ready_state()
 

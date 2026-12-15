@@ -113,7 +113,7 @@ def test_case_subset_is_labelled_and_identical_for_both(synth):
 
 def test_errors_are_informative(synth, tiny_log):
     with pytest.raises(DiscoveryError, match="Algoritma tidak dikenal"):
-        discover(synth, "heuristic")
+        discover(synth, "genetic")
     with pytest.raises(DiscoveryError, match="kosong"):
         discover(synth.iloc[0:0], ALPHA)
     with pytest.raises(DiscoveryError, match="Kolom wajib"):

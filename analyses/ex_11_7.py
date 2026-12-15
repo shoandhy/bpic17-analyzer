@@ -32,6 +32,27 @@ DEFAULT_PARAMS: dict[str, str] = {
 }
 
 
+def resolve_activity(df: pd.DataFrame, activity: str) -> str:
+    """Kembalikan ejaan aktivitas PERSIS seperti di log untuk teks ``activity``.
+
+    Beberapa nama di BPIC17 punya spasi di ujung (mis. ``'W_Shortened completion '``).
+    Jika teks sama persis dengan nama di log, dipakai apa adanya; jika tidak, dicocokkan
+    setelah spasi ujung kedua sisi dibuang. Jika tetap tidak ada, teks asli dikembalikan
+    (hasilnya 0 case, bukan error).
+    """
+    text = str(activity)
+    if df.empty or "activity" not in df.columns:
+        return text
+    names = pd.Index(df["activity"].dropna().astype(str).unique())
+    if text in names:
+        return text
+    stripped = text.strip()
+    for name in names:
+        if name.strip() == stripped:
+            return name
+    return text
+
+
 def filter_contains(df: pd.DataFrame, activity: str) -> set[str]:
     """Kembalikan himpunan case_id yang memuat minimal satu event dengan ``activity``.
 
@@ -254,13 +275,14 @@ def run_single_filter(
 
     ``mode``:
         - ``"contains"``: case memuat minimal 1 event dengan ``activity``
+        - ``"not_contains"``: case TIDAK memuat satu pun event ``activity``
         - ``"last"``: event terakhir trace adalah ``activity``
         - ``"first"``: event pertama trace adalah ``activity``
     """
-    act = str(activity).strip()
-    if not act:
+    if not str(activity).strip():
         raise ValueError("Nama aktivitas tidak boleh kosong.")
-    if mode not in ("contains", "last", "first"):
+    act = resolve_activity(df, str(activity))
+    if mode not in ("contains", "not_contains", "last", "first"):
         raise ValueError(f"Mode filter tidak dikenal: {mode!r}")
 
     dur = _normalize_durations(durations)
@@ -283,6 +305,17 @@ def run_single_filter(
         rule_text = (
             f"Case memuat minimal 1 event dengan activity = '{act}' "
             "(dihitung satu kali per case; durasi diambil dari seluruh event case)."
+        )
+    elif mode == "not_contains":
+        has = filter_contains(df, act)
+        matched_ids = [c for c in all_case_ids if c not in has]
+        ev = empty_evidence
+        per_case = _build_per_case(matched_ids, dur)
+        res_code = code or f"FLT.not_contains:{act}"
+        title = f"Case tidak memuat '{act}'"
+        rule_text = (
+            f"Case tidak memuat satu pun event dengan activity = '{act}' "
+            f"(= total case − case yang memuat; durasi diambil dari seluruh event case)."
         )
     else:
         matched_ids = sorted(filter_endpoint(df, act, position=mode))

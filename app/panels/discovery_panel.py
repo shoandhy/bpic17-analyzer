@@ -18,6 +18,7 @@ import pandas as pd
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QComboBox,
+    QDoubleSpinBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -28,7 +29,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from analyses.discovery import ALGORITHM_LABELS, DEFAULT_PARAMS, DiscoveryResult, discover
+from analyses.discovery import ALGORITHM_LABELS, HEURISTIC, INDUCTIVE, DEFAULT_PARAMS, DiscoveryResult, discover
 from app.panels.base import BasePanel
 from app.worker import run_in_background
 
@@ -61,7 +62,8 @@ class DiscoveryPanel(BasePanel):
         title_lbl.setStyleSheet("font-size: 22px; font-weight: 700; color: #1d1d1f;")
         subtitle = QLabel(
             "Menemukan model Petri net dari event log aktif dengan Alpha Miner (parameter "
-            "default) atau Inductive Miner (noise_threshold=0.0) pada event log yang sama."
+            "default), Inductive Miner (noise_threshold, baseline 0.0), atau Heuristic Miner "
+            "(dependency_threshold, default 0.5) pada event log yang sama."
         )
         subtitle.setWordWrap(True)
         subtitle.setStyleSheet("color: #707070; font-size: 13px;")
@@ -79,6 +81,18 @@ class DiscoveryPanel(BasePanel):
             "N case pertama (urut case_id) dan dilabeli jelas."
         )
 
+        # Parameter yang bisa diubah: noise (Inductive) / dependency threshold (Heuristic).
+        self.lbl_param = QLabel("Noise:")
+        self.spn_param = QDoubleSpinBox()
+        self.spn_param.setRange(0.0, 1.0)
+        self.spn_param.setSingleStep(0.1)
+        self.spn_param.setDecimals(2)
+        self.spn_param.setToolTip(
+            "Inductive: noise_threshold (0 = tidak ada perilaku dibuang). "
+            "Heuristic: dependency_threshold (default 0.5). Alpha tidak punya parameter."
+        )
+        self.cmb_algorithm.currentIndexChanged.connect(self._on_algorithm_changed)
+
         self.btn_run = QPushButton("Jalankan Discovery")
         self.btn_run.setProperty("variant", "primary")
         self.btn_run.clicked.connect(self.run_discovery)
@@ -92,6 +106,8 @@ class DiscoveryPanel(BasePanel):
         controls.addWidget(self.cmb_algorithm, 1)
         controls.addWidget(QLabel("Batas case:"))
         controls.addWidget(self.spn_cases)
+        controls.addWidget(self.lbl_param)
+        controls.addWidget(self.spn_param)
         controls.addWidget(self.btn_run)
 
         self.lbl_status = QLabel()
@@ -148,6 +164,22 @@ class DiscoveryPanel(BasePanel):
         layout.addLayout(meta_grid)
         layout.addWidget(note)
         layout.addStretch(1)
+        self._on_algorithm_changed()
+
+    def _param_key(self) -> Optional[str]:
+        algo = self.selected_algorithm()
+        if algo == INDUCTIVE:
+            return "noise_threshold"
+        if algo == HEURISTIC:
+            return "dependency_threshold"
+        return None
+
+    def _on_algorithm_changed(self, *_args) -> None:
+        key = self._param_key()
+        self.spn_param.setEnabled(key is not None)
+        self.lbl_param.setText("Dependency:" if key == "dependency_threshold" else "Noise:")
+        if key is not None:
+            self.spn_param.setValue(float(DEFAULT_PARAMS[self.selected_algorithm()][key]))
 
     # --- Kontrak BasePanel ---------------------------------------------------------------
     def set_log(self, df: pd.DataFrame, durations: pd.Series) -> None:
@@ -182,6 +214,8 @@ class DiscoveryPanel(BasePanel):
             return
         algorithm = self.selected_algorithm()
         case_limit = int(self.spn_cases.value()) or None
+        key = self._param_key()
+        algo_params = {key: float(self.spn_param.value())} if key else {}
         self._running = True
         self._token += 1
         token = self._token
@@ -193,6 +227,7 @@ class DiscoveryPanel(BasePanel):
             self._df,
             algorithm,
             case_limit=case_limit,
+            **algo_params,
             on_finished=lambda res, t=token: self._on_finished(t, res),
             on_error=lambda msg, det, t=token: self._on_error(t, msg, det),
         )

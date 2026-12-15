@@ -103,6 +103,7 @@ class Ex117Panel(BasePanel):
 
         self.cmb_mode = QComboBox()
         self.cmb_mode.addItem("Memuat aktivitas minimal 1× (Contains)", "contains")
+        self.cmb_mode.addItem("Tidak memuat aktivitas (Not Contains)", "not_contains")
         self.cmb_mode.addItem("Berakhir pada aktivitas (Endpoint Akhir)", "last")
         self.cmb_mode.addItem("Diawali oleh aktivitas (Endpoint Awal)", "first")
 
@@ -255,8 +256,8 @@ class Ex117Panel(BasePanel):
     def run_analysis(self) -> None:
         if self._df is None or self._durations is None or self._running:
             return
-        act = self.cmb_activity.currentText().strip()
-        if not act:
+        act = self.cmb_activity.currentText()  # jangan strip: nama di log bisa berspasi ujung
+        if not act.strip():
             QMessageBox.information(
                 self,
                 "Aktivitas belum dipilih",
