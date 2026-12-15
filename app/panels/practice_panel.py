@@ -62,6 +62,31 @@ def _info_label() -> QLabel:
     return lbl
 
 
+_CALENDAR_CSS = """
+QCalendarWidget QWidget#qt_calendar_navigationbar { background: #f2f2f7; }
+QCalendarWidget QToolButton {
+    color: #1d1d1f; background: transparent; font-weight: 600;
+    padding: 4px 8px; border: none;
+}
+QCalendarWidget QToolButton:hover { background: #e3e3ea; border-radius: 4px; }
+QCalendarWidget QToolButton::menu-indicator { image: none; }
+QCalendarWidget QSpinBox { color: #1d1d1f; background: white; }
+QCalendarWidget QAbstractItemView:enabled {
+    color: #1d1d1f; background: white;
+    selection-background-color: #0071e3; selection-color: white;
+}
+"""
+
+
+def _date_edit() -> QDateEdit:
+    d = QDateEdit()
+    d.setCalendarPopup(True)
+    d.setDisplayFormat("yyyy-MM-dd")
+    d.calendarWidget().setStyleSheet(_CALENDAR_CSS)
+    d.calendarWidget().setMinimumWidth(300)
+    return d
+
+
 def _qdate(ts: pd.Timestamp) -> QDate:
     return QDate(ts.year, ts.month, ts.day)
 
@@ -89,10 +114,10 @@ class PracticePanel(BasePanel):
         sub.setWordWrap(True)
         sub.setStyleSheet("color: #707070;")
         self.tabs = QTabWidget()
-        self.tabs.addTab(self._tab_info(), "Info & Variant")
+        self.tabs.addTab(self._tab_info(), "Info && Variant")
         self.tabs.addTab(self._tab_date(), "Filter Tanggal Mulai")
         self.tabs.addTab(self._tab_sublog(), "Sublog Aktivitas")
-        self.tabs.addTab(self._tab_dwell(), "Dwelling Time & Target")
+        self.tabs.addTab(self._tab_dwell(), "Dwelling Time && Target")
         self.lbl_status = QLabel("Muat event log terlebih dahulu.")
         self.lbl_status.setStyleSheet("color: #707070;")
         lay = QVBoxLayout(self)
@@ -120,13 +145,10 @@ class PracticePanel(BasePanel):
 
     def _tab_date(self) -> QWidget:
         w = QWidget()
-        self.dt_from = QDateEdit()
-        self.dt_from.setCalendarPopup(True)
-        self.dt_from.setDisplayFormat("yyyy-MM-dd")
+        self.dt_from = _date_edit()
         self.chk_to = QCheckBox("dan sebelum:")
-        self.dt_to = QDateEdit()
-        self.dt_to.setCalendarPopup(True)
-        self.dt_to.setDisplayFormat("yyyy-MM-dd")
+        self.chk_to.toggled.connect(lambda on: self.dt_to.setEnabled(on))
+        self.dt_to = _date_edit()
         self.btn_date = QPushButton("Filter")
         self.btn_date.setProperty("variant", "primary")
         self.btn_date.clicked.connect(self.run_date)
@@ -141,6 +163,7 @@ class PracticePanel(BasePanel):
         row.addWidget(self.dt_from)
         row.addWidget(self.chk_to)
         row.addWidget(self.dt_to)
+        self.dt_to.setEnabled(False)
         row.addWidget(self.btn_date)
         row.addWidget(self.btn_date_save)
         row.addStretch(1)
