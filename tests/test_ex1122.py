@@ -227,26 +227,31 @@ def test_ex1122_panel_runs_renders_timeline_and_emits_signals(qtbot, synth_log, 
     panel.set_log(synth_log, synth_durs)
     assert panel.btn_run.isEnabled()
     assert panel.btn_run_opt.isEnabled()
-    assert not panel.btn_run_offer.isEnabled()  # log sintetis tanpa kolom OfferID
+    # Pilihan awal kosong (pengguna memilih sendiri aktivitas A dan B)
+    assert panel.cmb_first.currentText() == ""
+    assert panel.cmb_then.currentText() == ""
+
+    panel.cmb_first.setCurrentText("O_Cancelled")
+    panel.cmb_then.setCurrentText("O_Accepted")
 
     with qtbot.waitSignal(panel.results_ready, timeout=5000) as blocker:
         panel.run_analysis()
     results = blocker.args[0]
-    assert len(results) == 1 and results[0].code == "11.22"
+    assert len(results) == 1 and results[0].code == "SEQ:O_Cancelled->O_Accepted"
     assert panel.case_model.rowCount() == 2
     assert "2 case" in panel.card_count.lbl_value.text()
     assert "16.67%" in panel.card_pct.lbl_value.text()
     assert "/ 12" in panel.card_pct.lbl_sub.text()
     assert panel.btn_open_case.isEnabled()
 
-    # Double-click memancarkan open_case dan open_case_for("...", "11.22")
+    # Double-click memancarkan open_case dan open_case_for("...", kode hasil)
     idx = panel.case_model.index(0, 0)
     with qtbot.waitSignal(panel.open_case_for, timeout=1000) as open_blocker:
         panel._on_case_double_clicked(idx)
-    assert open_blocker.args[1] == "11.22"
+    assert open_blocker.args[1] == "SEQ:O_Cancelled->O_Accepted"
     assert open_blocker.args[0] in EXPECTED["11.22"]
 
-    # Jalankan fitur opsional Fast vs Slow di tab 3
+    # Jalankan fitur distribusi durasi di tab 2
     with qtbot.waitSignal(panel.results_ready, timeout=5000) as opt_blocker:
         panel.run_optional_analysis()
     opt_results = opt_blocker.args[0]

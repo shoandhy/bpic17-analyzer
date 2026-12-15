@@ -50,7 +50,10 @@ def _resolve_complete_lifecycle(
     df: pd.DataFrame, complete_lifecycle: Optional[str]
 ) -> Optional[str]:
     if complete_lifecycle is not None and str(complete_lifecycle).strip() != "":
-        return str(complete_lifecycle).strip().lower()
+        norm = str(complete_lifecycle).strip().lower()
+        if norm in ("*", "all", "__all__"):
+            return None
+        return norm
     if "lifecycle" not in df.columns or df.empty:
         return "complete"
     non_null = df["lifecycle"].dropna().astype(str).str.strip().str.lower()

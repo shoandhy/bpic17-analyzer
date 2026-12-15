@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import QApplication
+
+_ASSETS_DIR = (Path(__file__).resolve().parent / "assets").as_posix()
+CHEVRON_DOWN_ICON = f"{_ASSETS_DIR}/chevron_down.svg"
+CHEVRON_UP_ICON = f"{_ASSETS_DIR}/chevron_up.svg"
 
 # Token warna dari DESIGN.md
 GALLERY_WHITE = "#ffffff"
@@ -200,13 +206,39 @@ QPushButton[variant="primary"]:disabled {{
 }}
 
 /* --- Input & Kontrol --- */
-QLineEdit, QComboBox {{
+QLineEdit {{
     background-color: {GALLERY_WHITE};
     color: {INK};
     border: 1px solid {STEEL};
-    border-radius: 16px;
-    padding: 5px 14px;
-    min-height: 20px;
+    border-radius: 12px;
+    padding: 5px 12px;
+    min-height: 22px;
+}}
+QComboBox, QComboBox:editable {{
+    background-color: {GALLERY_WHITE};
+    color: {INK};
+    border: 1px solid {STEEL};
+    border-radius: 12px;
+    padding: 5px 32px 5px 12px;
+    min-height: 22px;
+}}
+QComboBox:hover {{
+    border-color: {INK};
+}}
+QComboBox:disabled {{
+    background-color: {CONTROL_GRAY};
+    color: {STEEL};
+    border-color: {HAIRLINE_SILVER};
+}}
+QComboBox QLineEdit {{
+    border: none;
+    background: transparent;
+    padding: 0px;
+    margin: 0px;
+    min-height: 0px;
+}}
+QComboBox QLineEdit:focus {{
+    border: none;
 }}
 QSpinBox, QDoubleSpinBox {{
     background-color: {GALLERY_WHITE};
@@ -235,11 +267,21 @@ QSpinBox::down-button, QDoubleSpinBox::down-button {{
     border-bottom-right-radius: 9px;
     background-color: {PAPER_FROST};
 }}
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{
+    image: url("{CHEVRON_UP_ICON}");
+    width: 10px;
+    height: 10px;
+}}
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{
+    image: url("{CHEVRON_DOWN_ICON}");
+    width: 10px;
+    height: 10px;
+}}
 QSpinBox::up-button:hover, QSpinBox::down-button:hover,
 QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover {{
     background-color: {CONTROL_GRAY};
 }}
-QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
+QLineEdit:focus, QComboBox:focus, QComboBox:on, QSpinBox:focus, QDoubleSpinBox:focus {{
     border: 1.5px solid {PRICING_BLUE};
 }}
 QTextEdit, QPlainTextEdit {{
@@ -250,13 +292,30 @@ QTextEdit, QPlainTextEdit {{
     padding: 8px 10px;
 }}
 QComboBox::drop-down {{
+    subcontrol-origin: padding;
+    subcontrol-position: center right;
+    width: 28px;
     border: none;
-    width: 24px;
+    background: transparent;
+}}
+QComboBox::drop-down:hover {{
+    background: transparent;
+}}
+QComboBox::down-arrow {{
+    image: url("{CHEVRON_DOWN_ICON}");
+    width: 13px;
+    height: 13px;
+}}
+QComboBox::down-arrow:on {{
+    image: url("{CHEVRON_UP_ICON}");
 }}
 QComboBox QAbstractItemView {{
     background-color: {GALLERY_WHITE};
     color: {INK};
     border: 1px solid {HAIRLINE_SILVER};
+    border-radius: 8px;
+    padding: 4px;
+    outline: none;
     selection-background-color: {PRICING_BLUE};
     selection-color: {GALLERY_WHITE};
 }}

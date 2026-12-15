@@ -1,17 +1,20 @@
-"""Panel Exercise 11.22 (F06): jumlah, persentase + denominator, tabel case,
-timeline event case terpilih (Matplotlib), analisis tambahan level OfferID,
-serta fitur opsional Fast vs Slow Cases + histogram durasi.
+"""Panel Analisis Urutan Dua Aktivitas (Eventually Follows) & Distribusi Durasi Case.
 
-Pemilik: Anggota D (feat/d-1122-fixtures). Memanggil ``analyses.ex_11_22`` dan
-``analyses.optional`` lewat ``app/worker.py`` (tidak pernah memblokir thread UI).
+Pengguna memilih sendiri pasangan aktivitas (A diikuti B, tidak harus bersebelahan),
+cakupan pencocokan (seluruh trace atau pada nilai atribut yang sama), serta ambang
+pembagian durasi case untuk analisis distribusi.
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Optional
 
 import matplotlib
+
+matplotlib.use("QtAgg")
+
 import numpy as np
 import pandas as pd
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
@@ -30,8 +33,8 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QSplitter,
-    QTableView,
     QTabWidget,
+    QTableView,
     QVBoxLayout,
     QWidget,
 )
@@ -42,20 +45,16 @@ from app.panels.case_explorer import DataFrameModel
 from app.worker import run_in_background
 from core.loaded_log import LoadedLog
 from core.result import AnalysisResult
-from core.schema import DURATION_NAME
-
-# Pastikan backend QtAgg dipakai secara eksplisit (aman di QT_QPA_PLATFORM=offscreen).
-matplotlib.use("QtAgg")
+from core.schema import CANONICAL_COLUMNS, DURATION_NAME
 
 
 class _MetricCard(QFrame):
-    """Kartu ringkasan satu metrik numerik + keterangan."""
+    """Kartu metrik ringkas."""
 
     def __init__(self, heading: str, parent=None) -> None:
         super().__init__(parent)
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setProperty("card", True)
-
         self.lbl_heading = QLabel(heading)
         self.lbl_heading.setStyleSheet("color: #707070; font-size: 12px; font-weight: 600;")
         self.lbl_value = QLabel("—")
@@ -65,8 +64,8 @@ class _MetricCard(QFrame):
         self.lbl_sub.setStyleSheet("color: #707070; font-size: 11px;")
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(14, 12, 14, 12)
-        lay.setSpacing(4)
+        lay.setContentsMargins(14, 10, 14, 10)
+        lay.setSpacing(3)
         lay.addWidget(self.lbl_heading)
         lay.addWidget(self.lbl_value)
         lay.addWidget(self.lbl_sub, 1)
@@ -81,25 +80,18 @@ class _MetricCard(QFrame):
 
 
 class Ex1122Panel(BasePanel):
-    """Panel Exercise 11.22 (level case) + tab tambahan OfferID & fitur opsional Fast/Slow.
+    """Panel interaktif analisis urutan dua aktivitas (A → B) dan distribusi durasi case."""
 
-    Pemilik: Anggota D.
-    """
-
-    title = "Exercise 11.22"
+    title = "Urutan & Durasi Case"
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self._df: Optional[pd.DataFrame] = None
         self._durations: Optional[pd.Series] = None
-        self._offer_col: Optional[str] = None
-
-        self._result_1122: Optional[AnalysisResult] = None
-        self._result_offer: Optional[AnalysisResult] = None
+        self._active_seq_result: Optional[AnalysisResult] = None
         self._results_opt: dict[str, AnalysisResult] = {}
 
-        self._running_1122 = False
-        self._running_offer = False
+        self._running_seq = False
         self._running_opt = False
 
         self._build_ui()
@@ -110,63 +102,73 @@ class Ex1122Panel(BasePanel):
         self.lbl_file.setStyleSheet("color: palette(mid);")
 
         self.tabs = QTabWidget()
-        self.tab_case = self._build_case_level_tab()
-        self.tab_offer = self._build_offer_level_tab()
-        self.tab_opt = self._build_optional_tab()
+        self.tab_seq = self._build_sequence_tab()
+        self.tab_opt = self._build_duration_tab()
 
-        self.tabs.addTab(self.tab_case, "Exercise 11.22 (Level Case — Wajib)")
-        self.tabs.addTab(self.tab_offer, "Tambahan: Level OfferID")
-        self.tabs.addTab(self.tab_opt, "Opsional: Fast vs Slow & Histogram")
+        self.tabs.addTab(self.tab_seq, "Urutan Dua Aktivitas (A → B)")
+        self.tabs.addTab(self.tab_opt, "Distribusi & Kelompok Durasi")
 
         root = QVBoxLayout(self)
         root.addWidget(self.lbl_file)
         root.addWidget(self.tabs, 1)
 
-    def _build_case_level_tab(self) -> QWidget:
+    def _build_sequence_tab(self) -> QWidget:
         page = QWidget()
 
-        banner = QLabel(
-            "<h3>Exercise 11.22 (F06) — Analisis Urutan Event (<i>Level Case</i>)</h3>"
-            "<p><b>Scope: Analisis level case (jawaban wajib)</b> — bukan level OfferID "
-            "dan bukan syarat event terakhir <code>O_Cancelled</code>. "
-            "Case lolos jika ada posisi <code>i &lt; j</code> (<code>event_pos</code>) dengan "
-            "event <code>i</code> = aktivitas pertama dan event <code>j</code> = aktivitas berikutnya "
-            "(tidak harus bertetangga).</p>"
+        title_lbl = QLabel("Analisis Urutan Kejadian (Eventually Follows)")
+        title_lbl.setStyleSheet("font-size: 18px; font-weight: 700; color: #1d1d1f;")
+        subtitle_lbl = QLabel(
+            "Cari case yang memiliki kejadian aktivitas A pada posisi i diikuti aktivitas B "
+            "pada posisi j > i (kedua kejadian tidak harus bersebelahan)."
         )
-        banner.setWordWrap(True)
+        subtitle_lbl.setWordWrap(True)
+        subtitle_lbl.setStyleSheet("color: #707070; font-size: 12px;")
 
-        # Parameter aktivitas
-        param_box = QGroupBox("Parameter Urutan Aktivitas (Level Case)")
+        param_box = QGroupBox("Konfigurasi Urutan Aktivitas")
         form = QFormLayout(param_box)
+
         self.cmb_first = QComboBox()
+        self.cmb_first.setEditable(True)
+        if self.cmb_first.lineEdit() is not None:
+            self.cmb_first.lineEdit().setPlaceholderText("-- Pilih aktivitas pertama (A) --")
+
         self.cmb_then = QComboBox()
-        for cmb, key in (
-            (self.cmb_first, "first_activity"),
-            (self.cmb_then, "then_activity"),
-        ):
-            cmb.setEditable(True)
-            cmb.addItem(ex_11_22.DEFAULT_PARAMS[key])
-            cmb.setCurrentText(ex_11_22.DEFAULT_PARAMS[key])
+        self.cmb_then.setEditable(True)
+        if self.cmb_then.lineEdit() is not None:
+            self.cmb_then.lineEdit().setPlaceholderText("-- Pilih aktivitas kedua (B) --")
+
+        self.cmb_scope = QComboBox()
+        self.cmb_scope.addItem("Seluruh Case (Level Trace)", None)
+
         form.addRow("Aktivitas pertama (i):", self.cmb_first)
         form.addRow("Diikuti aktivitas (j > i):", self.cmb_then)
+        form.addRow("Cakupan pasangan:", self.cmb_scope)
 
-        self.btn_run = QPushButton("Jalankan Exercise 11.22")
+        self.btn_run = QPushButton("Jalankan Analisis Urutan")
+        self.btn_run.setProperty("variant", "primary")
         self.btn_run.setEnabled(False)
         self.btn_run.clicked.connect(self.run_analysis)
+
+        self.btn_clear = QPushButton("Clear")
+        self.btn_clear.setEnabled(False)
+        self.btn_clear.clicked.connect(self.clear_sequence_tab)
 
         self.lbl_status = QLabel("Belum ada log dimuat.")
         self.lbl_status.setStyleSheet("color: palette(mid);")
 
+        btn_row = QHBoxLayout()
+        btn_row.addWidget(self.btn_run)
+        btn_row.addWidget(self.btn_clear)
+
         ctrl_row = QHBoxLayout()
         ctrl_row.addWidget(param_box, 1)
         btn_col = QVBoxLayout()
-        btn_col.addWidget(self.btn_run)
+        btn_col.addLayout(btn_row)
         btn_col.addWidget(self.lbl_status)
         btn_col.addStretch(1)
         ctrl_row.addLayout(btn_col)
 
-        # Kartu ringkasan: jumlah, persentase + rumus + denominator, rata-rata cycle time
-        self.card_count = _MetricCard("Jumlah Case Lolos (Level Case)")
+        self.card_count = _MetricCard("Jumlah Case Lolos")
         self.card_pct = _MetricCard("Persentase & Denominator")
         self.card_cycle = _MetricCard("Rata-rata Cycle Time")
         cards_row = QHBoxLayout()
@@ -174,19 +176,19 @@ class Ex1122Panel(BasePanel):
         cards_row.addWidget(self.card_pct, 2)
         cards_row.addWidget(self.card_cycle, 1)
 
-        self.lbl_rule = QLabel("Aturan filter akan ditampilkan setelah analisis dijalankan.")
+        self.lbl_rule = QLabel("Pilih aktivitas A dan B lalu klik 'Jalankan Analisis Urutan'.")
         self.lbl_rule.setWordWrap(True)
-        self.lbl_rule.setStyleSheet("color: palette(mid); font-size: 11px;")
+        self.lbl_rule.setStyleSheet("color: #707070; font-size: 11px;")
 
-        # Kiri: tabel case + tombol buka Case Explorer
         self.case_model = DataFrameModel(
             headers={
                 "case_id": "Case ID",
                 DURATION_NAME: "Durasi (hari)",
-                "first_pos": "Pos a (pertama)",
-                "first_timestamp": "Timestamp a (UTC)",
-                "then_pos": "Pos b (terakhir)",
-                "then_timestamp": "Timestamp b (UTC)",
+                "offer_id": "Nilai Atribut Sama",
+                "first_pos": "Pos A (awal)",
+                "first_timestamp": "Timestamp A (UTC)",
+                "then_pos": "Pos B (akhir)",
+                "then_timestamp": "Timestamp B (UTC)",
                 "gap_events": "Event di antara",
             }
         )
@@ -217,7 +219,6 @@ class Ex1122Panel(BasePanel):
         left_lay.addLayout(left_bar)
         left_lay.addWidget(self.case_table, 1)
 
-        # Kanan: timeline event case terpilih (Matplotlib)
         self.lbl_pair_summary = QLabel("Pilih satu case di tabel kiri untuk melihat timeline event.")
         self.lbl_pair_summary.setWordWrap(True)
         self.timeline_fig = Figure(figsize=(5.5, 3.4), dpi=96)
@@ -237,119 +238,74 @@ class Ex1122Panel(BasePanel):
         splitter.setStretchFactor(1, 3)
 
         lay = QVBoxLayout(page)
-        lay.addWidget(banner)
+        lay.addWidget(title_lbl)
+        lay.addWidget(subtitle_lbl)
         lay.addLayout(ctrl_row)
         lay.addLayout(cards_row)
         lay.addWidget(self.lbl_rule)
         lay.addWidget(splitter, 1)
 
-        self._draw_empty_timeline("Jalankan analisis lalu pilih case untuk melihat timeline.")
+        self._draw_empty_timeline("Jalankan analisis urutan lalu pilih case untuk melihat timeline.")
         return page
 
-    def _build_offer_level_tab(self) -> QWidget:
+    def _build_duration_tab(self) -> QWidget:
         page = QWidget()
-        banner = QLabel(
-            "<h3>Analisis Tambahan — Level OfferID (Terpisah dari Jawaban Wajib)</h3>"
-            "<p><b>Catatan (Instruksi Bag. 7.3):</b> Ini adalah analisis <b>tambahan</b> "
-            "dengan kode <code>11.22-offer</code> untuk memeriksa apakah <code>O_Cancelled</code> "
-            "diikuti <code>O_Accepted</code> pada <b>OfferID yang sama</b> dalam satu case. "
-            "Hasil ini tidak dicampurkan dengan jawaban soal wajib Exercise 11.22 (level case).</p>"
+
+        title_lbl = QLabel("Distribusi Durasi & Perbandingan Kelompok Case")
+        title_lbl.setStyleSheet("font-size: 18px; font-weight: 700; color: #1d1d1f;")
+        subtitle_lbl = QLabel(
+            "Bagi case berdasarkan ambang durasi (hari) yang Anda tentukan untuk membandingkan "
+            "karakteristik durasi pendek (< ambang) vs durasi panjang (≥ ambang) serta melihat histogram."
         )
-        banner.setWordWrap(True)
-
-        self.lbl_offer_status = QLabel("Belum ada log dimuat.")
-        self.lbl_offer_status.setWordWrap(True)
-        self.btn_run_offer = QPushButton("Jalankan Analisis Tambahan (Level OfferID)")
-        self.btn_run_offer.setEnabled(False)
-        self.btn_run_offer.clicked.connect(self.run_offer_analysis)
-
-        top = QHBoxLayout()
-        top.addWidget(self.btn_run_offer)
-        top.addWidget(self.lbl_offer_status, 1)
-
-        self.card_offer_count = _MetricCard("[Tambahan] Jumlah Case (OfferID Sama)")
-        self.card_offer_pct = _MetricCard("[Tambahan] Persentase & Denominator")
-        cards = QHBoxLayout()
-        cards.addWidget(self.card_offer_count, 1)
-        cards.addWidget(self.card_offer_pct, 2)
-
-        self.offer_model = DataFrameModel(
-            headers={
-                "case_id": "Case ID",
-                DURATION_NAME: "Durasi (hari)",
-                "offer_id": "OfferID cocok",
-                "first_pos": "Pos a",
-                "first_timestamp": "Timestamp a (UTC)",
-                "then_pos": "Pos b",
-                "then_timestamp": "Timestamp b (UTC)",
-                "gap_events": "Event di antara",
-            }
-        )
-        self.offer_table = QTableView()
-        self.offer_table.setModel(self.offer_model)
-        self.offer_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.offer_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.offer_table.verticalHeader().setVisible(False)
-        self.offer_table.horizontalHeader().setSectionResizeMode(
-            QHeaderView.ResizeMode.ResizeToContents
-        )
-        self.offer_table.horizontalHeader().setStretchLastSection(True)
-        self.offer_table.doubleClicked.connect(self._on_offer_double_clicked)
-
-        self.btn_open_offer = QPushButton("Buka di Case Explorer")
-        self.btn_open_offer.setEnabled(False)
-        self.btn_open_offer.clicked.connect(self._open_selected_offer_case)
-
-        bar = QHBoxLayout()
-        bar.addWidget(QLabel("<b>Case Lolos (Level OfferID — Tambahan)</b>"))
-        bar.addStretch(1)
-        bar.addWidget(self.btn_open_offer)
-
-        lay = QVBoxLayout(page)
-        lay.addWidget(banner)
-        lay.addLayout(top)
-        lay.addLayout(cards)
-        lay.addLayout(bar)
-        lay.addWidget(self.offer_table, 1)
-        return page
-
-    def _build_optional_tab(self) -> QWidget:
-        page = QWidget()
-        banner = QLabel(
-            "<h3>Fitur Opsional — Fast vs Slow Cases &amp; Histogram Durasi (Example 11.10)</h3>"
-            "<p>Membagi seluruh case berdasarkan durasi utuh case: "
-            "<b>Fast</b> (&lt; ambang hari, kode <code>OPT.fast</code>) dan "
-            "<b>Slow</b> (&ge; ambang hari, kode <code>OPT.slow</code>), dilengkapi "
-            "perbandingan karakteristik serta histogram distribusi durasi.</p>"
-        )
-        banner.setWordWrap(True)
+        subtitle_lbl.setWordWrap(True)
+        subtitle_lbl.setStyleSheet("color: #707070; font-size: 12px;")
 
         self.spin_threshold = QDoubleSpinBox()
-        self.spin_threshold.setRange(0.0, 10000.0)
-        self.spin_threshold.setDecimals(1)
+        self.spin_threshold.setRange(0.01, 100000.0)
+        self.spin_threshold.setDecimals(2)
+        self.spin_threshold.setSingleStep(1.0)
         self.spin_threshold.setSuffix(" hari")
-        self.spin_threshold.setValue(float(optional.DEFAULT_PARAMS["threshold_days"]))
+        self.spin_threshold.setValue(45.0)
 
-        self.btn_run_opt = QPushButton("Jalankan Fast vs Slow")
+        self.cmb_opt_act1 = QComboBox()
+        self.cmb_opt_act1.setEditable(True)
+        if self.cmb_opt_act1.lineEdit() is not None:
+            self.cmb_opt_act1.lineEdit().setPlaceholderText("(Opsional) Aktivitas 1")
+
+        self.cmb_opt_act2 = QComboBox()
+        self.cmb_opt_act2.setEditable(True)
+        if self.cmb_opt_act2.lineEdit() is not None:
+            self.cmb_opt_act2.lineEdit().setPlaceholderText("(Opsional) Aktivitas 2")
+
+        self.btn_run_opt = QPushButton("Hitung Distribusi Durasi")
+        self.btn_run_opt.setProperty("variant", "primary")
         self.btn_run_opt.setEnabled(False)
         self.btn_run_opt.clicked.connect(self.run_optional_analysis)
+
+        self.btn_clear_opt = QPushButton("Clear")
+        self.btn_clear_opt.setEnabled(False)
+        self.btn_clear_opt.clicked.connect(self.clear_duration_tab)
 
         self.lbl_opt_status = QLabel("Belum ada log dimuat.")
         self.lbl_opt_status.setStyleSheet("color: palette(mid);")
 
         ctrl = QHBoxLayout()
-        ctrl.addWidget(QLabel("Ambang batas:"))
+        ctrl.addWidget(QLabel("Ambang durasi:"))
         ctrl.addWidget(self.spin_threshold)
+        ctrl.addWidget(QLabel("Proporsi akt. 1:"))
+        ctrl.addWidget(self.cmb_opt_act1)
+        ctrl.addWidget(QLabel("Proporsi akt. 2:"))
+        ctrl.addWidget(self.cmb_opt_act2)
         ctrl.addWidget(self.btn_run_opt)
+        ctrl.addWidget(self.btn_clear_opt)
         ctrl.addWidget(self.lbl_opt_status, 1)
 
-        self.card_fast = _MetricCard("Fast Cases (OPT.fast)")
-        self.card_slow = _MetricCard("Slow Cases (OPT.slow)")
+        self.card_fast = _MetricCard("Kelompok Durasi < Ambang")
+        self.card_slow = _MetricCard("Kelompok Durasi ≥ Ambang")
         cards = QHBoxLayout()
         cards.addWidget(self.card_fast, 1)
         cards.addWidget(self.card_slow, 1)
 
-        # Tabel perbandingan karakteristik
         self.compare_model = DataFrameModel(
             headers={
                 "group": "Kelompok",
@@ -358,8 +314,8 @@ class Ex1122Panel(BasePanel):
                 "mean_duration_days": "Mean durasi (hari)",
                 "median_duration_days": "Median durasi (hari)",
                 "mean_events": "Mean event/case",
-                "accepted_rate_pct": "O_Accepted (%)",
-                "refused_rate_pct": "O_Refused (%)",
+                "accepted_rate_pct": "Aktivitas 1 (%)",
+                "refused_rate_pct": "Aktivitas 2 (%)",
             }
         )
         self.compare_table = QTableView()
@@ -371,14 +327,13 @@ class Ex1122Panel(BasePanel):
         )
         self.compare_table.horizontalHeader().setStretchLastSection(True)
 
-        # Splitter: kiri histogram durasi, kanan daftar case fast/slow
         self.hist_fig = Figure(figsize=(5.5, 3.2), dpi=96)
         self.hist_canvas = FigureCanvasQTAgg(self.hist_fig)
 
         self.cmb_opt_group = QComboBox()
-        self.cmb_opt_group.addItem("OPT.fast — Fast cases", "OPT.fast")
-        self.cmb_opt_group.addItem("OPT.slow — Slow cases", "OPT.slow")
-        self.cmb_opt_group.currentIndexChanged.connect(self._refresh_opt_case_table)
+        self.cmb_opt_group.addItem("Durasi < ambang", "OPT.fast")
+        self.cmb_opt_group.addItem("Durasi ≥ ambang", "OPT.slow")
+        self.cmb_opt_group.currentIndexChanged.connect(lambda _i: self._refresh_opt_case_table())
 
         self.btn_open_opt_case = QPushButton("Buka di Case Explorer")
         self.btn_open_opt_case.setEnabled(False)
@@ -403,195 +358,246 @@ class Ex1122Panel(BasePanel):
         self.opt_case_table.setSortingEnabled(True)
         self.opt_case_table.doubleClicked.connect(self._on_opt_double_clicked)
 
-        right = QWidget()
-        rlay = QVBoxLayout(right)
-        rlay.setContentsMargins(0, 0, 0, 0)
-        rbar = QHBoxLayout()
-        rbar.addWidget(self.cmb_opt_group)
-        rbar.addStretch(1)
-        rbar.addWidget(self.btn_open_opt_case)
-        rlay.addLayout(rbar)
-        rlay.addWidget(self.opt_case_table, 1)
+        right_opt = QWidget()
+        right_opt_lay = QVBoxLayout(right_opt)
+        right_opt_lay.setContentsMargins(0, 0, 0, 0)
+        opt_bar = QHBoxLayout()
+        opt_bar.addWidget(QLabel("Daftar case:"))
+        opt_bar.addWidget(self.cmb_opt_group)
+        opt_bar.addStretch(1)
+        opt_bar.addWidget(self.btn_open_opt_case)
+        right_opt_lay.addLayout(opt_bar)
+        right_opt_lay.addWidget(self.opt_case_table, 1)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.addWidget(self.hist_canvas)
-        splitter.addWidget(right)
+        splitter.addWidget(right_opt)
         splitter.setStretchFactor(0, 3)
         splitter.setStretchFactor(1, 2)
 
         lay = QVBoxLayout(page)
-        lay.addWidget(banner)
+        lay.addWidget(title_lbl)
+        lay.addWidget(subtitle_lbl)
         lay.addLayout(ctrl)
         lay.addLayout(cards)
         lay.addWidget(self.compare_table)
         lay.addWidget(splitter, 1)
 
-        self._draw_empty_histogram("Jalankan Fast vs Slow untuk menampilkan histogram durasi.")
+        self._draw_empty_histogram("Klik 'Hitung Distribusi Durasi' untuk menampilkan histogram.")
         return page
 
     # ================================================================ Kontrak BasePanel ===
     def set_log(self, df: pd.DataFrame, durations: pd.Series) -> None:
         self._df = df
         self._durations = durations
-        self._offer_col = ex_11_22.find_offer_column(df)
+        has_data = df is not None and not df.empty
+        activities = sorted({str(a) for a in df["activity"].dropna().unique()}) if has_data else []
 
-        activities = (
-            sorted({str(a) for a in df["activity"].dropna().unique()}) if not df.empty else []
-        )
-        self._populate_combo(self.cmb_first, activities, ex_11_22.DEFAULT_PARAMS["first_activity"])
-        self._populate_combo(self.cmb_then, activities, ex_11_22.DEFAULT_PARAMS["then_activity"])
+        for cmb in (self.cmb_first, self.cmb_then, self.cmb_opt_act1, self.cmb_opt_act2):
+            cmb.blockSignals(True)
+            cmb.clear()
+            if activities:
+                cmb.addItems(activities)
+            cmb.setCurrentIndex(-1)
+            cmb.setCurrentText("")
+            cmb.blockSignals(False)
+
+        # Isi cakupan atribut secara dinamis dari kolom ekstra pada event log
+        self.cmb_scope.blockSignals(True)
+        self.cmb_scope.clear()
+        self.cmb_scope.addItem("Seluruh Case (Level Trace)", None)
+        if has_data:
+            extra_cols = [
+                c for c in df.columns
+                if c not in CANONICAL_COLUMNS and not c.startswith("case:")
+            ]
+            for col in extra_cols:
+                self.cmb_scope.addItem(f"Nilai atribut sama: {col}", col)
+            if "resource" in df.columns and df["resource"].notna().any():
+                self.cmb_scope.addItem("Nilai atribut sama: resource", "resource")
+        self.cmb_scope.setCurrentIndex(0)
+        self.cmb_scope.blockSignals(False)
 
         self.reset()
 
-        has_data = not df.empty
         self.btn_run.setEnabled(has_data)
+        self.btn_clear.setEnabled(has_data)
         self.btn_run_opt.setEnabled(has_data)
+        self.btn_clear_opt.setEnabled(has_data)
 
         n_cases = int(df["case_id"].nunique()) if has_data else 0
-        self.lbl_file.setText(f"Log aktif: {n_cases} case · {len(df)} event")
-        self.lbl_status.setText(f"Log siap ({n_cases} case).")
-        self.lbl_opt_status.setText(f"Log siap ({n_cases} case).")
-
-        if has_data and self._offer_col is not None:
-            self.btn_run_offer.setEnabled(True)
-            self.lbl_offer_status.setText(
-                f"Kolom OfferID terdeteksi: '{self._offer_col}'. Siap dijalankan."
-            )
-        else:
-            self.btn_run_offer.setEnabled(False)
-            self.lbl_offer_status.setText(
-                "Log aktif tidak memuat kolom OfferID — analisis tambahan level OfferID tidak berlaku."
-            )
+        self.lbl_file.setText(f"Log aktif: {n_cases:,} case · {len(df):,} event" if has_data else "Log kosong.")
+        self.lbl_status.setText(
+            f"Log siap ({n_cases:,} case). Pilih pasangan aktivitas A dan B." if has_data else "Log kosong."
+        )
+        self.lbl_opt_status.setText(f"Log siap ({n_cases:,} case)." if has_data else "Log kosong.")
 
     def set_loaded(self, loaded: LoadedLog) -> None:
         self.lbl_file.setText(
-            f"File: <b>{Path(loaded.path).name}</b> · {loaded.n_cases} case · {loaded.n_events} event"
+            f"File: <b>{Path(loaded.path).name}</b> · {loaded.n_cases:,} case · {loaded.n_events:,} event"
         )
 
     def reset(self) -> None:
-        self._result_1122 = None
-        self._result_offer = None
+        self._active_seq_result = None
         self._results_opt.clear()
 
         self.card_count.clear()
         self.card_pct.clear()
         self.card_cycle.clear()
-        self.lbl_rule.setText("Aturan filter akan ditampilkan setelah analisis dijalankan.")
+        self.lbl_rule.setText("Pilih aktivitas A dan B lalu klik 'Jalankan Analisis Urutan'.")
         self.case_model.set_frame(pd.DataFrame())
         self.btn_open_case.setEnabled(False)
         self.lbl_pair_summary.setText("Pilih satu case di tabel kiri untuk melihat timeline event.")
-        self._draw_empty_timeline("Hasil di-reset. Jalankan analisis untuk melihat timeline.")
-
-        self.card_offer_count.clear()
-        self.card_offer_pct.clear()
-        self.offer_model.set_frame(pd.DataFrame())
-        self.btn_open_offer.setEnabled(False)
+        self._draw_empty_timeline("Hasil dibersihkan. Jalankan analisis urutan untuk melihat timeline.")
 
         self.card_fast.clear()
         self.card_slow.clear()
         self.compare_model.set_frame(pd.DataFrame())
         self.opt_case_model.set_frame(pd.DataFrame())
         self.btn_open_opt_case.setEnabled(False)
-        self._draw_empty_histogram("Hasil di-reset. Jalankan Fast vs Slow untuk melihat histogram.")
+        self._draw_empty_histogram("Hasil dibersihkan. Klik 'Hitung Distribusi Durasi' untuk melihat histogram.")
 
-        if self._df is not None:
-            self.lbl_status.setText("Hasil di-reset. Klik Jalankan untuk menghitung ulang.")
-            self.lbl_opt_status.setText("Hasil di-reset. Klik Jalankan untuk menghitung ulang.")
+        if self._df is not None and not self._df.empty:
+            self.lbl_status.setText("Hasil dibersihkan. Pilih aktivitas A & B lalu klik Jalankan.")
+            self.lbl_opt_status.setText("Hasil dibersihkan. Klik Hitung Distribusi Durasi.")
 
-    # ================================================================ Helper UI ===========
-    @staticmethod
-    def _populate_combo(combo: QComboBox, activities: list[str], default_val: str) -> None:
-        current = combo.currentText().strip() or default_val
-        combo.blockSignals(True)
-        combo.clear()
-        items = list(activities)
-        if default_val not in items:
-            items.insert(0, default_val)
-        combo.addItems(items)
-        combo.setCurrentText(current if current in items else default_val)
-        combo.blockSignals(False)
+    def clear_sequence_tab(self) -> None:
+        for cmb in (self.cmb_first, self.cmb_then):
+            cmb.blockSignals(True)
+            cmb.setCurrentIndex(-1)
+            cmb.setCurrentText("")
+            cmb.blockSignals(False)
+        self.cmb_scope.setCurrentIndex(0)
+        self._active_seq_result = None
+        self.card_count.clear()
+        self.card_pct.clear()
+        self.card_cycle.clear()
+        self.lbl_rule.setText("Pilih aktivitas A dan B lalu klik 'Jalankan Analisis Urutan'.")
+        self.case_model.set_frame(pd.DataFrame())
+        self.btn_open_case.setEnabled(False)
+        self.lbl_pair_summary.setText("Pilih satu case di tabel kiri untuk melihat timeline event.")
+        self._draw_empty_timeline("Input dan hasil urutan dibersihkan.")
+        if self._df is not None and not self._df.empty:
+            self.lbl_status.setText("Input dan hasil dibersihkan.")
 
-    def current_params(self) -> dict[str, str]:
-        return {
-            "first_activity": self.cmb_first.currentText().strip(),
-            "then_activity": self.cmb_then.currentText().strip(),
-        }
+    def clear_duration_tab(self) -> None:
+        self.spin_threshold.setValue(45.0)
+        for cmb in (self.cmb_opt_act1, self.cmb_opt_act2):
+            cmb.blockSignals(True)
+            cmb.setCurrentIndex(-1)
+            cmb.setCurrentText("")
+            cmb.blockSignals(False)
+        self._results_opt.clear()
+        self.card_fast.clear()
+        self.card_slow.clear()
+        self.compare_model.set_frame(pd.DataFrame())
+        self.opt_case_model.set_frame(pd.DataFrame())
+        self.btn_open_opt_case.setEnabled(False)
+        self._draw_empty_histogram("Input dan hasil distribusi durasi dibersihkan.")
+        if self._df is not None and not self._df.empty:
+            self.lbl_opt_status.setText("Input dan hasil dibersihkan.")
 
-    def _emit_open_case(self, case_id: str, code: str) -> None:
-        # Emit v1 dulu, lalu v2 agar MainWindow menyorot kode hasil yang persis tepat.
-        self.open_case.emit(case_id)
-        self.open_case_for.emit(case_id, code)
-
-    def _show_error(self, title: str, message: str, details: str) -> None:
-        box = QMessageBox(QMessageBox.Icon.Critical, title, message, parent=self)
-        if details:
-            box.setDetailedText(details)
-        box.exec()
-
-    # ======================================================= Eksekusi 11.22 (Level Case) ==
+    # ======================================================= Eksekusi Urutan A -> B =======
     def run_analysis(self) -> None:
-        if self._df is None or self._durations is None or self._running_1122:
+        if self._df is None or self._durations is None or self._running_seq:
             return
-        self._running_1122 = True
+        first_act = self.cmb_first.currentText().strip()
+        then_act = self.cmb_then.currentText().strip()
+        if not first_act or not then_act:
+            QMessageBox.information(
+                self,
+                "Aktivitas belum lengkap",
+                "Silakan pilih atau ketik Aktivitas Pertama (A) dan Aktivitas Kedua (B) terlebih dahulu.",
+            )
+            return
+        scope_col = self.cmb_scope.currentData()
+
+        self._running_seq = True
         self.btn_run.setEnabled(False)
-        self.lbl_status.setText("Menjalankan Exercise 11.22 (level case)…")
-        params = self.current_params()
+        self.lbl_status.setText(f"Menjalankan urutan '{first_act}' → '{then_act}'…")
+
         run_in_background(
-            ex_11_22.run,
+            self._compute_sequence,
             self._df,
             self._durations,
-            on_finished=self._on_1122_finished,
-            on_error=self._on_1122_error,
-            **params,
+            first_act,
+            then_act,
+            scope_col,
+            on_finished=self._on_seq_finished,
+            on_error=self._on_seq_error,
         )
 
-    def _on_1122_finished(self, result: AnalysisResult) -> None:
-        self._running_1122 = False
+    @staticmethod
+    def _compute_sequence(
+        df: pd.DataFrame,
+        durations: pd.Series,
+        first_act: str,
+        then_act: str,
+        scope_col: Optional[str],
+    ) -> AnalysisResult:
+        if scope_col:
+            res = ex_11_22.run_offer_level(
+                df,
+                durations,
+                offer_col=str(scope_col),
+                first_activity=first_act,
+                then_activity=then_act,
+            )
+            return replace(
+                res,
+                code=f"SEQ.{scope_col}:{first_act}->{then_act}",
+                title=f"Urutan '{first_act}' → '{then_act}' ({scope_col} sama)",
+            )
+        res = ex_11_22.run(
+            df,
+            durations,
+            first_activity=first_act,
+            then_activity=then_act,
+        )
+        return replace(
+            res,
+            code=f"SEQ:{first_act}->{then_act}",
+            title=f"Urutan '{first_act}' → '{then_act}'",
+        )
+
+    def _on_seq_finished(self, result: AnalysisResult) -> None:
+        self._running_seq = False
         self.btn_run.setEnabled(self._df is not None and not self._df.empty)
-        self._result_1122 = result
+        self._active_seq_result = result
 
         self.card_count.set_values(
-            f"{result.n_cases} case",
-            f"Dari total {result.denominator} case aktif (level case)",
+            f"{result.n_cases:,} case",
+            f"Dari total {result.denominator:,} case aktif",
         )
-        if result.percentage is not None:
-            pct_text = f"{result.percentage:.2f}%"
-            formula = (
-                f"Rumus: n_cases / denominator × 100% = "
-                f"{result.n_cases} / {result.denominator} × 100%"
-            )
-        else:
-            pct_text = "—"
-            formula = f"Denominator: {result.denominator} case"
-        self.card_pct.set_values(pct_text, formula)
-
-        cyc_text = (
-            f"{result.mean_cycle_days:.3f} hari"
-            if result.mean_cycle_days is not None
-            else "—"
+        pct_str = f"{result.percentage:.2f}%" if result.percentage is not None else "—"
+        self.card_pct.set_values(
+            pct_str,
+            f"{result.n_cases:,} / {result.denominator:,} × 100%",
         )
-        self.card_cycle.set_values(cyc_text, "Mean durasi utuh case lolos")
-        self.lbl_rule.setText(result.rule_text)
+        cyc_str = f"{result.mean_cycle_days:.3f} hari" if result.mean_cycle_days is not None else "—"
+        self.card_cycle.set_values(cyc_str, "Rata-rata durasi penuh case terpilih")
+        self.lbl_rule.setText(f"Aturan: {result.rule_text}")
 
         self.case_model.set_frame(result.per_case)
-        has_rows = self.case_model.rowCount() > 0
+        has_rows = not result.per_case.empty
         self.btn_open_case.setEnabled(has_rows)
+
         if has_rows:
             first_idx = self.case_model.index(0, 0)
             self.case_table.setCurrentIndex(first_idx)
             self._render_case_timeline(str(self.case_model.raw(0, 0)))
         else:
-            self.lbl_pair_summary.setText("Tidak ada case yang memenuhi pola pada log aktif.")
-            self._draw_empty_timeline("Tidak ada case yang lolos filter Exercise 11.22.")
+            self.lbl_pair_summary.setText("Tidak ada case yang memenuhi pola urutan tersebut.")
+            self._draw_empty_timeline("Tidak ada case yang lolos filter urutan ini.")
 
-        self.lbl_status.setText("Selesai menjalankan Exercise 11.22.")
+        self.lbl_status.setText("Selesai menjalankan analisis urutan.")
         self.results_ready.emit([result])
 
-    def _on_1122_error(self, message: str, details: str) -> None:
-        self._running_1122 = False
+    def _on_seq_error(self, message: str, details: str) -> None:
+        self._running_seq = False
         self.btn_run.setEnabled(self._df is not None and not self._df.empty)
         self.lbl_status.setText(f"Gagal: {message}")
-        self._show_error("Error Exercise 11.22", message, details)
+        self._show_error("Gagal Menjalankan Analisis Urutan", message, details)
 
     def _on_case_row_changed(self, current: QModelIndex, _previous: QModelIndex) -> None:
         if not current.isValid():
@@ -600,12 +606,14 @@ class Ex1122Panel(BasePanel):
         self._render_case_timeline(case_id)
 
     def _on_case_double_clicked(self, index: QModelIndex) -> None:
-        if not index.isValid():
+        if not index.isValid() or self._active_seq_result is None:
             return
         case_id = str(self.case_model.raw(index.row(), 0))
-        self._emit_open_case(case_id, "11.22")
+        self._emit_open_case(case_id, self._active_seq_result.code)
 
     def _open_selected_case(self) -> None:
+        if self._active_seq_result is None:
+            return
         sel = self.case_table.selectionModel().selectedRows()
         if sel:
             case_id = str(self.case_model.raw(sel[0].row(), 0))
@@ -613,7 +621,20 @@ class Ex1122Panel(BasePanel):
             case_id = str(self.case_model.raw(0, 0))
         else:
             return
-        self._emit_open_case(case_id, "11.22")
+        self._emit_open_case(case_id, self._active_seq_result.code)
+
+    def _emit_open_case(self, case_id: str, code: str) -> None:
+        self.open_case_for.emit(case_id, code)
+        self.open_case.emit(case_id)
+
+    def _show_error(self, title: str, message: str, details: str = "") -> None:
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Critical)
+        box.setWindowTitle(title)
+        box.setText(message)
+        if details:
+            box.setDetailedText(details)
+        box.exec()
 
     # ======================================================= Timeline Matplotlib ==========
     def _draw_empty_timeline(self, message: str) -> None:
@@ -624,7 +645,7 @@ class Ex1122Panel(BasePanel):
         self.timeline_canvas.draw_idle()
 
     def _render_case_timeline(self, case_id: str) -> None:
-        if self._df is None or self._result_1122 is None:
+        if self._df is None or self._active_seq_result is None:
             return
         trace = (
             self._df.loc[self._df["case_id"].astype(str) == case_id]
@@ -635,13 +656,13 @@ class Ex1122Panel(BasePanel):
             self._draw_empty_timeline(f"Trace untuk case '{case_id}' kosong.")
             return
 
-        ev = self._result_1122.evidence
+        ev = self._active_seq_result.evidence
         case_ev = (
             ev.loc[ev["case_id"].astype(str) == case_id]
             .sort_values(["event_pos", "orig_idx"], kind="stable")
         )
-        first_act = self._result_1122.params.get("first_activity", "O_Cancelled")
-        then_act = self._result_1122.params.get("then_activity", "O_Accepted")
+        first_act = self._active_seq_result.params.get("first_activity", "A")
+        then_act = self._active_seq_result.params.get("then_activity", "B")
 
         first_row = case_ev.iloc[0] if len(case_ev) >= 1 else None
         last_row = case_ev.iloc[-1] if len(case_ev) >= 2 else None
@@ -654,8 +675,8 @@ class Ex1122Panel(BasePanel):
             gap = int(last_row["event_pos"]) - int(first_row["event_pos"]) - 1
             self.lbl_pair_summary.setText(
                 f"<b>Case {case_id}</b> ({len(trace)} event) · "
-                f"Bukti pertama: <b>{first_act}</b> [pos {int(first_row['event_pos'])}, {t1}] → "
-                f"Bukti terakhir: <b>{then_act}</b> [pos {int(last_row['event_pos'])}, {t2}] "
+                f"Bukti awal: <b>{first_act}</b> [pos {int(first_row['event_pos'])}, {t1}] → "
+                f"Bukti akhir: <b>{then_act}</b> [pos {int(last_row['event_pos'])}, {t2}] "
                 f"(selisih {gap} event di antara)."
             )
         else:
@@ -675,18 +696,17 @@ class Ex1122Panel(BasePanel):
         sizes = []
         for oid in origs:
             if oid == first_orig:
-                colors.append("#e53935")  # merah: first_activity (O_Cancelled)
+                colors.append("#e53935")
                 sizes.append(95)
             elif oid == last_orig:
-                colors.append("#2e7d32")  # hijau: then_activity (O_Accepted)
+                colors.append("#2e7d32")
                 sizes.append(95)
             else:
-                colors.append("#1e88e5")  # biru: aktivitas lain
+                colors.append("#1e88e5")
                 sizes.append(42)
 
         ax.scatter(positions, elapsed_days, c=colors, s=sizes, zorder=3, edgecolors="white")
 
-        # Anotasi semua event untuk trace ringkas, atau event bukti saja untuk trace panjang.
         annotate_all = len(trace) <= 15
         for idx, row in trace.iterrows():
             oid = int(row["orig_idx"])
@@ -706,7 +726,6 @@ class Ex1122Panel(BasePanel):
                     color="#b71c1c" if oid == first_orig else ("#1b5e20" if oid == last_orig else "#37474f"),
                 )
 
-        # Panah penghubung bukti i -> j
         if first_row is not None and last_row is not None:
             p1 = int(first_row["event_pos"])
             p2 = int(last_row["event_pos"])
@@ -727,93 +746,54 @@ class Ex1122Panel(BasePanel):
         self.timeline_fig.tight_layout()
         self.timeline_canvas.draw_idle()
 
-    # ======================================================= Eksekusi Level OfferID =======
-    def run_offer_analysis(self) -> None:
-        if (
-            self._df is None
-            or self._durations is None
-            or self._offer_col is None
-            or self._running_offer
-        ):
-            return
-        self._running_offer = True
-        self.btn_run_offer.setEnabled(False)
-        self.lbl_offer_status.setText("Menjalankan analisis tambahan level OfferID…")
-        params = self.current_params()
-        run_in_background(
-            ex_11_22.run_offer_level,
-            self._df,
-            self._durations,
-            offer_col=self._offer_col,
-            on_finished=self._on_offer_finished,
-            on_error=self._on_offer_error,
-            **params,
-        )
-
-    def _on_offer_finished(self, result: AnalysisResult) -> None:
-        self._running_offer = False
-        self.btn_run_offer.setEnabled(self._offer_col is not None)
-        self._result_offer = result
-
-        self.card_offer_count.set_values(
-            f"{result.n_cases} case",
-            f"OfferID sama · dari {result.denominator} case aktif",
-        )
-        pct_text = f"{result.percentage:.2f}%" if result.percentage is not None else "—"
-        self.card_offer_pct.set_values(
-            pct_text,
-            f"Rumus: {result.n_cases} / {result.denominator} × 100% (tambahan, bukan jawaban wajib)",
-        )
-        self.offer_model.set_frame(result.per_case)
-        self.btn_open_offer.setEnabled(self.offer_model.rowCount() > 0)
-        self.lbl_offer_status.setText("Selesai menjalankan analisis tambahan level OfferID.")
-        self.results_ready.emit([result])
-
-    def _on_offer_error(self, message: str, details: str) -> None:
-        self._running_offer = False
-        self.btn_run_offer.setEnabled(self._offer_col is not None)
-        self.lbl_offer_status.setText(f"Gagal: {message}")
-        self._show_error("Error Analisis Level OfferID", message, details)
-
-    def _on_offer_double_clicked(self, index: QModelIndex) -> None:
-        if not index.isValid():
-            return
-        case_id = str(self.offer_model.raw(index.row(), 0))
-        self._emit_open_case(case_id, "11.22-offer")
-
-    def _open_selected_offer_case(self) -> None:
-        sel = self.offer_table.selectionModel().selectedRows()
-        if sel:
-            case_id = str(self.offer_model.raw(sel[0].row(), 0))
-        elif self.offer_model.rowCount() > 0:
-            case_id = str(self.offer_model.raw(0, 0))
-        else:
-            return
-        self._emit_open_case(case_id, "11.22-offer")
-
-    # ======================================================= Eksekusi Opsional Fast/Slow ==
+    # ======================================================= Eksekusi Distribusi Durasi ===
     def run_optional_analysis(self) -> None:
         if self._df is None or self._durations is None or self._running_opt:
             return
         self._running_opt = True
         self.btn_run_opt.setEnabled(False)
         threshold = float(self.spin_threshold.value())
-        self.lbl_opt_status.setText(f"Menjalankan Fast vs Slow (ambang {threshold:g} hari)…")
+        act1 = self.cmb_opt_act1.currentText().strip() or None
+        act2 = self.cmb_opt_act2.currentText().strip() or None
+        if act1:
+            self.compare_model._headers["accepted_rate_pct"] = f"{act1} (%)"
+        if act2:
+            self.compare_model._headers["refused_rate_pct"] = f"{act2} (%)"
+        self.lbl_opt_status.setText(f"Menghitung distribusi durasi (ambang {threshold:g} hari)…")
         run_in_background(
             self._run_optional_bundle,
             self._df,
             self._durations,
             threshold,
+            act1,
+            act2,
             on_finished=self._on_opt_finished,
             on_error=self._on_opt_error,
         )
 
     @staticmethod
     def _run_optional_bundle(
-        df: pd.DataFrame, durations: pd.Series, threshold_days: float
+        df: pd.DataFrame,
+        durations: pd.Series,
+        threshold_days: float,
+        act1: Optional[str] = None,
+        act2: Optional[str] = None,
     ) -> tuple[list[AnalysisResult], pd.DataFrame, dict]:
         results = optional.run(df, durations, threshold_days=threshold_days)
-        compare_df = optional.compare_fast_slow(df, durations, threshold_days=threshold_days)
+        compare_df = optional.compare_fast_slow(
+            df,
+            durations,
+            threshold_days=threshold_days,
+            accepted_activity=act1,
+            refused_activity=act2,
+        )
+        drop_cols = []
+        if not act1 and "accepted_rate_pct" in compare_df.columns:
+            drop_cols.append("accepted_rate_pct")
+        if not act2 and "refused_rate_pct" in compare_df.columns:
+            drop_cols.append("refused_rate_pct")
+        if drop_cols:
+            compare_df = compare_df.drop(columns=drop_cols)
         hist_data = optional.duration_histogram(durations, bins=20, threshold_days=threshold_days)
         return results, compare_df, hist_data
 
@@ -829,28 +809,28 @@ class Ex1122Panel(BasePanel):
             pct = f"{fast.percentage:.2f}%" if fast.percentage is not None else "—"
             cyc = f"{fast.mean_cycle_days:.2f} hari" if fast.mean_cycle_days is not None else "—"
             self.card_fast.set_values(
-                f"{fast.n_cases} case ({pct})",
-                f"{fast.n_cases} / {fast.denominator} × 100% · Mean: {cyc}",
+                f"{fast.n_cases:,} case ({pct})",
+                f"{fast.n_cases:,} / {fast.denominator:,} × 100% · Mean: {cyc}",
             )
         if slow is not None:
             pct = f"{slow.percentage:.2f}%" if slow.percentage is not None else "—"
             cyc = f"{slow.mean_cycle_days:.2f} hari" if slow.mean_cycle_days is not None else "—"
             self.card_slow.set_values(
-                f"{slow.n_cases} case ({pct})",
-                f"{slow.n_cases} / {slow.denominator} × 100% · Mean: {cyc}",
+                f"{slow.n_cases:,} case ({pct})",
+                f"{slow.n_cases:,} / {slow.denominator:,} × 100% · Mean: {cyc}",
             )
 
         self.compare_model.set_frame(compare_df)
         self._render_histogram(hist_data)
         self._refresh_opt_case_table()
-        self.lbl_opt_status.setText("Selesai menjalankan Fast vs Slow & histogram durasi.")
+        self.lbl_opt_status.setText("Distribusi durasi selesai dihitung.")
         self.results_ready.emit(results)
 
     def _on_opt_error(self, message: str, details: str) -> None:
         self._running_opt = False
         self.btn_run_opt.setEnabled(self._df is not None and not self._df.empty)
         self.lbl_opt_status.setText(f"Gagal: {message}")
-        self._show_error("Error Fitur Opsional", message, details)
+        self._show_error("Gagal Menghitung Distribusi Durasi", message, details)
 
     def _refresh_opt_case_table(self) -> None:
         code = str(self.cmb_opt_group.currentData() or "OPT.fast")
@@ -916,12 +896,11 @@ class Ex1122Panel(BasePanel):
             label=f"Ambang {threshold:g} hari",
         )
         ax.set_title(
-            f"Distribusi Durasi Case — Fast: {hist_data['n_fast']} | Slow: {hist_data['n_slow']}",
+            f"Distribusi Durasi Case — < {threshold:g}h: {hist_data['n_fast']} | ≥ {threshold:g}h: {hist_data['n_slow']}",
             fontsize=10,
         )
         ax.set_xlabel("Durasi Case (hari)")
         ax.set_ylabel("Jumlah Case")
-        ax.legend(loc="upper right", fontsize=8)
-        ax.grid(True, axis="y", linestyle=":", alpha=0.5)
+        ax.grid(True, linestyle=":", alpha=0.5)
         self.hist_fig.tight_layout()
         self.hist_canvas.draw_idle()
