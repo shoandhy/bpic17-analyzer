@@ -28,20 +28,17 @@ import pandas as pd
 
 ALPHA = "alpha"
 INDUCTIVE = "inductive"
-HEURISTIC = "heuristic"
 
 #: Nama tampilan tiap algoritma.
 ALGORITHM_LABELS: dict[str, str] = {
     ALPHA: "Alpha Miner",
     INDUCTIVE: "Inductive Miner",
-    HEURISTIC: "Heuristic Miner",
 }
 
 #: Parameter baseline wajib per algoritma (Alpha: default PM4Py; Inductive: noise 0.0).
 DEFAULT_PARAMS: dict[str, dict[str, Any]] = {
     ALPHA: {},
     INDUCTIVE: {"noise_threshold": 0.0},
-    HEURISTIC: {"dependency_threshold": 0.5},
 }
 
 REQUIRED_COLUMNS: tuple[str, ...] = ("case_id", "activity", "timestamp")
@@ -145,8 +142,6 @@ def _run_algorithm(algorithm: str, log: pd.DataFrame, params: dict[str, Any]):
         return pm4py.discover_petri_net_alpha(log, **params)
     if algorithm == INDUCTIVE:
         return pm4py.discover_petri_net_inductive(log, **params)
-    if algorithm == HEURISTIC:
-        return pm4py.discover_petri_net_heuristics(log, **params)
     raise DiscoveryError(f"Algoritma tidak dikenal: {algorithm!r}")
 
 
