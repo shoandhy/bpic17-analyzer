@@ -72,17 +72,22 @@ def test_ex117_panel_runs_and_emits_signals(qtbot, tiny_log, tiny_durs):
     qtbot.addWidget(panel)
     panel.set_log(tiny_log, tiny_durs)
     assert panel.btn_run.isEnabled()
+    # Pilihan awal kosong (tidak hardcoded memilih aktivitas tertentu)
+    assert panel.cmb_activity.currentText() == ""
+
+    # Pengguna memilih mode Endpoint Akhir ("last") dan aktivitas "O_Cancelled"
+    panel.cmb_mode.setCurrentIndex(panel.cmb_mode.findData("last"))
+    panel.cmb_activity.setCurrentText("O_Cancelled")
 
     with qtbot.waitSignal(panel.results_ready, timeout=5000) as blocker:
         panel.run_analysis()
     results = blocker.args[0]
-    assert [r.code for r in results] == ["11.7A", "11.7B", "11.7C", "11.7D", "11.7E"]
-
-    panel._select_code("11.7E")
+    assert len(results) == 1
+    assert results[0].code == "FLT.last:O_Cancelled"
     assert panel.case_model.rowCount() == len(EXPECTED["11.7E"])
 
     idx = panel.case_model.index(0, 0)
     with qtbot.waitSignal(panel.open_case_for, timeout=1000) as open_blocker:
         panel._on_row_double_clicked(idx)
-    assert open_blocker.args[1] == "11.7E"
+    assert open_blocker.args[1] == "FLT.last:O_Cancelled"
     assert open_blocker.args[0] in EXPECTED["11.7E"]

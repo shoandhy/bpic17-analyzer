@@ -230,6 +230,8 @@ def compare_fast_slow(
     df: pd.DataFrame,
     durations: pd.Series,
     threshold_days: float = 45.0,
+    accepted_activity: Optional[str] = "O_Accepted",
+    refused_activity: Optional[str] = "O_Refused",
 ) -> pd.DataFrame:
     """Bandingkan karakteristik ringkas antara kelompok fast (< ambang) dan slow (>= ambang)."""
     dur = _normalize_durations(durations)
@@ -252,8 +254,16 @@ def compare_fast_slow(
     aligned = dur.reindex(all_ids).dropna()
     event_counts = cid_series.value_counts()
 
-    acc_cases = set(df.loc[df["activity"] == "O_Accepted", "case_id"].astype(str).unique())
-    ref_cases = set(df.loc[df["activity"] == "O_Refused", "case_id"].astype(str).unique())
+    acc_cases = (
+        set(df.loc[df["activity"] == accepted_activity, "case_id"].astype(str).unique())
+        if accepted_activity
+        else set()
+    )
+    ref_cases = (
+        set(df.loc[df["activity"] == refused_activity, "case_id"].astype(str).unique())
+        if refused_activity
+        else set()
+    )
 
     rows: list[dict[str, Any]] = []
     for label, ids in (

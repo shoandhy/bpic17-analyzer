@@ -384,15 +384,14 @@ def run_offer_level(
     n_cases = len(matched_ids)
     percentage = (n_cases / denominator * 100.0) if denominator > 0 else None
     rule_text = (
-        f"[TAMBAHAN — Analisis level OfferID ({col}), bukan jawaban wajib] "
-        f"Case memiliki minimal satu OfferID identik dengan posisi i < j (event_pos) "
-        f"di mana event i = '{first_act}' dan event j = '{then_act}'. "
+        f"Case memiliki minimal satu nilai atribut '{col}' yang identik dengan posisi i < j "
+        f"(event_pos) di mana event i = '{first_act}' dan event j = '{then_act}'. "
         f"Persentase = n_cases / denominator × 100% ({n_cases} / {denominator} × 100%)."
     )
 
     return AnalysisResult(
         code="11.22-offer",
-        title=f"[Tambahan] {first_act} → {then_act} pada OfferID sama",
+        title=f"Urutan '{first_act}' → '{then_act}' pada atribut '{col}' sama",
         rule_text=rule_text,
         n_cases=n_cases,
         denominator=denominator,

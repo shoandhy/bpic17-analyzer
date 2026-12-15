@@ -58,15 +58,15 @@ from core.loaded_log import LoadedLog
 from core.result import AnalysisResult
 from export import csv_export
 
-APP_TITLE = "BPIC17 Event Log Analyzer"
+APP_TITLE = "Process Mining Event Log Analyzer"
 
 #: (modul, kelas, judul sidebar, pemilik) — urutan = urutan alur kerja.
 PANEL_SPECS: list[tuple[str, str, str, str]] = [
     ("app.panels.dataset_panel", "DatasetPanel", "Impor Dataset", "A"),
     ("app.panels.overview_panel", "OverviewPanel", "Ringkasan Log", "A"),
-    ("app.panels.ex117_panel", "Ex117Panel", "Status Aplikasi", "B"),
-    ("app.panels.ex1115_1118_panel", "Ex1115_1118Panel", "Cek Fraud Berulang", "C"),
-    ("app.panels.ex1122_panel", "Ex1122Panel", "Batal lalu Diterima", "D"),
+    ("app.panels.ex117_panel", "Ex117Panel", "Filter Aktivitas & Endpoint", "B"),
+    ("app.panels.ex1115_1118_panel", "Ex1115_1118Panel", "Pengulangan & Resource", "C"),
+    ("app.panels.ex1122_panel", "Ex1122Panel", "Urutan & Durasi Case", "D"),
 ]
 
 #: Modul analisis dalam urutan "Jalankan semua".
@@ -189,13 +189,12 @@ class MainWindow(QMainWindow):
         for act in (self.act_open, self.act_reload, None, self.act_export_all, None, self.act_quit):
             m_file.addSeparator() if act is None else m_file.addAction(act)
         m_an = bar.addMenu("&Analisis")
-        m_an.addAction(self.act_run_all)
         m_an.addAction(self.act_reset)
         bar.addMenu("Ban&tuan").addAction(self.act_about)
 
         tb = self.addToolBar("Utama")
         tb.setMovable(False)
-        for act in (self.act_open, self.act_run_all, self.act_reset, self.act_export_all):
+        for act in (self.act_open, self.act_reset, self.act_export_all):
             tb.addAction(act)
 
     def _build_ui(self) -> None:
@@ -295,7 +294,7 @@ class MainWindow(QMainWindow):
         self.btn_exp_config.clicked.connect(lambda: self.export_config_dialog())
 
         row1 = QHBoxLayout()
-        for b in (self.btn_rerun, self.btn_open, self.btn_run_all, self.btn_reset):
+        for b in (self.btn_rerun, self.btn_open, self.btn_reset):
             row1.addWidget(b)
         row1.addStretch(1)
         row2 = QHBoxLayout()
@@ -619,16 +618,52 @@ class MainWindow(QMainWindow):
         self.rerun_codes(codes)
 
     def rerun_codes(self, codes: Iterable[str]) -> None:
-        """Jalankan ulang modul analisis untuk kode-kode tersebut dengan ``**result.params``.
-
-        Kontrak v2: ``params`` berisi argumen efektif, sehingga re-run memberi hasil identik
-        selama log sama. Satu modul dijalankan sekali walau beberapa kodenya dipilih.
-        """
+        """Jalankan ulang analisis untuk kode-kode tersebut dengan parameter tersimpan."""
         modules: dict[str, dict[str, Any]] = {}
         for code in codes:
+            r = self._results.get(code)
+            if r is not None and code.startswith("FLT.") and self._df is not None and self._durations is not None:
+                from analyses import ex_11_7
+                self.run_background_task(
+                    ex_11_7.run_single_filter,
+                    self._df,
+                    self._durations,
+                    mode=str(r.params.get("mode", "contains")),
+                    activity=str(r.params.get("activity", "")),
+                    code=code,
+                    busy_message=f"Menjalankan ulang {code}…",
+                    on_success=self.add_results,
+                )
+                continue
+            if r is not None and code.startswith("REP.") and self._df is not None and self._durations is not None:
+                from app.panels.ex1115_1118_panel import Ex1115_1118Panel
+                mode = "same" if code.startswith("REP.res:") else "any"
+                self.run_background_task(
+                    Ex1115_1118Panel._compute,
+                    self._df,
+                    self._durations,
+                    dict(r.params),
+                    mode,
+                    busy_message=f"Menjalankan ulang {code}…",
+                    on_success=lambda out: self.add_results([x for x in out[:2] if x is not None]),
+                )
+                continue
+            if r is not None and code.startswith("SEQ") and self._df is not None and self._durations is not None:
+                from app.panels.ex1122_panel import Ex1122Panel
+                scope_col = code.split(":", 1)[0][4:] if code.startswith("SEQ.") else None
+                self.run_background_task(
+                    Ex1122Panel._compute_sequence,
+                    self._df,
+                    self._durations,
+                    str(r.params.get("first_activity", "")),
+                    str(r.params.get("then_activity", "")),
+                    scope_col,
+                    busy_message=f"Menjalankan ulang {code}…",
+                    on_success=self.add_results,
+                )
+                continue
             mod = module_for_code(code)
             if mod and mod not in modules:
-                r = self._results.get(code)
                 modules[mod] = dict(r.params) if r is not None else {}
         for mod, params in modules.items():
             self._run_module(mod, quiet_not_impl=False, params=params)

@@ -241,3 +241,86 @@ def run(df: pd.DataFrame, durations: pd.Series, **params) -> list[AnalysisResult
     )
 
     return [res_a, res_b, res_c, res_d, res_e]
+
+
+def run_single_filter(
+    df: pd.DataFrame,
+    durations: pd.Series,
+    mode: str,
+    activity: str,
+    code: Optional[str] = None,
+) -> AnalysisResult:
+    """Evaluasi satu aturan kehadiran/endpoint aktivitas secara generik pada level case.
+
+    ``mode``:
+        - ``"contains"``: case memuat minimal 1 event dengan ``activity``
+        - ``"last"``: event terakhir trace adalah ``activity``
+        - ``"first"``: event pertama trace adalah ``activity``
+    """
+    act = str(activity).strip()
+    if not act:
+        raise ValueError("Nama aktivitas tidak boleh kosong.")
+    if mode not in ("contains", "last", "first"):
+        raise ValueError(f"Mode filter tidak dikenal: {mode!r}")
+
+    dur = _normalize_durations(durations)
+    all_case_ids = sorted({str(c) for c in df["case_id"].unique()}) if not df.empty else []
+    denominator = len(all_case_ids)
+    empty_evidence = df.iloc[0:0].copy().reset_index(drop=True)
+
+    if mode == "contains":
+        matched_ids = sorted(filter_contains(df, act))
+        ev_mask = (df["case_id"].astype(str).isin(matched_ids)) & (df["activity"] == act)
+        ev = _canonical_slice(df, ev_mask) if not df.empty else empty_evidence
+        counts = (
+            ev.groupby(ev["case_id"].astype(str)).size()
+            if not ev.empty
+            else pd.Series(dtype="int64")
+        )
+        per_case = _build_per_case(matched_ids, dur, ("n_matching_events", counts))
+        res_code = code or f"FLT.contains:{act}"
+        title = f"Case memuat '{act}'"
+        rule_text = (
+            f"Case memuat minimal 1 event dengan activity = '{act}' "
+            "(dihitung satu kali per case; durasi diambil dari seluruh event case)."
+        )
+    else:
+        matched_ids = sorted(filter_endpoint(df, act, position=mode))
+        if not df.empty and matched_ids:
+            ordered = df.sort_values(["case_id", "event_pos"], kind="stable")
+            ep_events = (
+                ordered.groupby("case_id", sort=False).tail(1)
+                if mode == "last"
+                else ordered.groupby("case_id", sort=False).head(1)
+            )
+            ev = (
+                ep_events.loc[ep_events["case_id"].astype(str).isin(matched_ids)]
+                .copy()
+                .reset_index(drop=True)
+            )
+        else:
+            ev = empty_evidence
+        counts = pd.Series(1, index=matched_ids, dtype="int64")
+        per_case = _build_per_case(matched_ids, dur, ("n_matching_events", counts))
+        pos_label = "terakhir" if mode == "last" else "pertama"
+        res_code = code or f"FLT.{mode}:{act}"
+        title = f"Case ber-event {pos_label} '{act}'"
+        rule_text = (
+            f"Event {pos_label} pada trace memiliki activity = '{act}' "
+            "(endpoint; durasi diambil dari seluruh event case)."
+        )
+
+    pct = (len(matched_ids) / denominator * 100.0) if denominator > 0 else None
+    return AnalysisResult(
+        code=res_code,
+        title=title,
+        rule_text=rule_text,
+        n_cases=len(matched_ids),
+        denominator=denominator,
+        percentage=pct,
+        mean_cycle_days=_mean_duration(matched_ids, dur),
+        case_ids=matched_ids,
+        per_case=per_case,
+        evidence=ev,
+        params={"mode": mode, "activity": act},
+    )
