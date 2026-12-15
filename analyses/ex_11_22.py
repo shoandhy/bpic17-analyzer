@@ -402,3 +402,196 @@ def run_offer_level(
         evidence=evidence,
         params=dict(eff),
     )
+
+
+def _match_trace_steps(
+    activities: list[str],
+    positions: list[int],
+    steps: list[str],
+    relation: str,
+) -> Optional[list[int]]:
+    """Kembalikan daftar indeks lokal baris trace yang cocok dengan ``steps``, atau ``None``."""
+    k = len(steps)
+    n = len(activities)
+    if n < k:
+        return None
+
+    if relation == "eventually":
+        chosen: list[int] = []
+        step_idx = 0
+        for i, act in enumerate(activities):
+            if act == steps[step_idx]:
+                chosen.append(i)
+                step_idx += 1
+                if step_idx == k:
+                    # Untuk 2 langkah, gunakan kemunculan terakhir langkah ke-2 agar konsisten
+                    if k == 2:
+                        for j in range(n - 1, chosen[0], -1):
+                            if activities[j] == steps[1]:
+                                chosen[1] = j
+                                break
+                    return chosen
+        return None
+
+    if relation == "directly":
+        for start in range(0, n - k + 1):
+            if activities[start : start + k] == steps:
+                # Pastikan event_pos berurutan langsung di dalam trace penuh
+                ok = True
+                for offset in range(1, k):
+                    if positions[start + offset] != positions[start + offset - 1] + 1:
+                        ok = False
+                        break
+                if ok:
+                    return list(range(start, start + k))
+        return None
+
+    raise ValueError(f"relation harus 'eventually' atau 'directly', didapat {relation!r}")
+
+
+def run_sequence_chain(
+    df: pd.DataFrame,
+    durations: pd.Series,
+    steps: list[str],
+    relation: str = "eventually",
+    scope_col: Optional[str] = None,
+    code: Optional[str] = None,
+) -> AnalysisResult:
+    """Evaluasi rantai urutan >= 2 aktivitas (eventually follows atau directly follows)."""
+    clean_steps = [str(s).strip() for s in steps if str(s).strip()]
+    if len(clean_steps) < 2:
+        raise ValueError("Minimal harus ada 2 langkah aktivitas untuk analisis urutan.")
+    if relation not in ("eventually", "directly"):
+        raise ValueError(f"Jenis urutan tidak dikenal: {relation!r}")
+    if scope_col is not None and scope_col not in df.columns:
+        raise KeyError(f"Kolom atribut '{scope_col}' tidak ditemukan pada event log.")
+
+    dur = _normalize_durations(durations)
+    denominator = int(df["case_id"].nunique()) if not df.empty else 0
+    arrow = " ⇒ " if relation == "directly" else " → "
+    chain_str = arrow.join(clean_steps)
+    rel_tag = "DIR" if relation == "directly" else "SEQ"
+    scope_part = f".{scope_col}" if scope_col else ""
+    res_code = code or f"{rel_tag}{scope_part}:{'->'.join(clean_steps)}"
+
+    cols = _canonical_columns_of(df)
+    matched_ids: list[str] = []
+    ev_rows: list[pd.DataFrame] = []
+    summary_records: list[dict] = []
+
+    if not df.empty:
+        work = df.copy()
+        work["_cid_str"] = work["case_id"].astype(str)
+        work = work.sort_values(["_cid_str", "event_pos", "orig_idx"], kind="stable")
+
+        for cid, trace in work.groupby("_cid_str", sort=True):
+            if scope_col is None:
+                idxs = _match_trace_steps(
+                    trace["activity"].astype(str).tolist(),
+                    trace["event_pos"].astype(int).tolist(),
+                    clean_steps,
+                    relation,
+                )
+                if idxs is not None:
+                    picked = trace.iloc[idxs].copy()
+                    picked["role"] = [f"step_{m + 1}" for m in range(len(idxs))]
+                    ev_rows.append(picked[[*cols, "role"]])
+                    pos_list = [int(p) for p in picked["event_pos"].tolist()]
+                    matched_ids.append(str(cid))
+                    summary_records.append(
+                        {
+                            "case_id": str(cid),
+                            "matched_positions": " → ".join(map(str, pos_list)),
+                            "first_pos": pos_list[0],
+                            "first_timestamp": picked["timestamp"].iloc[0],
+                            "then_pos": pos_list[-1],
+                            "then_timestamp": picked["timestamp"].iloc[-1],
+                            "gap_events": int(pos_list[-1] - pos_list[0] - (len(pos_list) - 1)),
+                        }
+                    )
+            else:
+                valid_mask = trace[scope_col].notna() & (trace[scope_col].astype(str).str.strip() != "")
+                sub_valid = trace.loc[valid_mask]
+                if len(sub_valid) < len(clean_steps):
+                    continue
+                matched_attrs: list[str] = []
+                first_picked: Optional[pd.DataFrame] = None
+                for attr_val, grp in sub_valid.groupby(sub_valid[scope_col].astype(str), sort=True):
+                    idxs = _match_trace_steps(
+                        grp["activity"].astype(str).tolist(),
+                        grp["event_pos"].astype(int).tolist(),
+                        clean_steps,
+                        relation,
+                    )
+                    if idxs is not None:
+                        matched_attrs.append(str(attr_val))
+                        picked_grp = grp.iloc[idxs].copy()
+                        picked_grp["role"] = [f"step_{m + 1}" for m in range(len(idxs))]
+                        ev_rows.append(picked_grp[[*cols, "role"]])
+                        if first_picked is None:
+                            first_picked = picked_grp
+                if first_picked is not None:
+                    pos_list = [int(p) for p in first_picked["event_pos"].tolist()]
+                    matched_ids.append(str(cid))
+                    summary_records.append(
+                        {
+                            "case_id": str(cid),
+                            "scope_value": ", ".join(matched_attrs),
+                            "matched_positions": " → ".join(map(str, pos_list)),
+                            "first_pos": pos_list[0],
+                            "first_timestamp": first_picked["timestamp"].iloc[0],
+                            "then_pos": pos_list[-1],
+                            "then_timestamp": first_picked["timestamp"].iloc[-1],
+                            "gap_events": int(pos_list[-1] - pos_list[0] - (len(pos_list) - 1)),
+                        }
+                    )
+
+    if ev_rows:
+        evidence = pd.concat(ev_rows, ignore_index=True)
+    else:
+        evidence = _empty_evidence(df)
+
+    if summary_records:
+        per_case = pd.DataFrame(summary_records)
+        per_case.insert(1, DURATION_NAME, dur.reindex(per_case["case_id"]).to_numpy(dtype="float64"))
+    else:
+        base_cols = ["case_id", DURATION_NAME]
+        if scope_col:
+            base_cols.append("scope_value")
+        base_cols.extend(
+            ["matched_positions", "first_pos", "first_timestamp", "then_pos", "then_timestamp", "gap_events"]
+        )
+        per_case = pd.DataFrame(columns=base_cols)
+
+    n_cases = len(matched_ids)
+    percentage = (n_cases / denominator * 100.0) if denominator > 0 else None
+    rel_desc = (
+        "bersebelahan langsung tanpa diselingi event lain (directly follows)"
+        if relation == "directly"
+        else "berurutan posisi i₁ < i₂ < … (eventually follows, boleh diselingi event lain)"
+    )
+    scope_desc = f" pada nilai atribut '{scope_col}' yang sama" if scope_col else " di dalam satu case"
+    rule_text = (
+        f"Case memiliki rantai aktivitas [{chain_str}] yang muncul {rel_desc}{scope_desc}. "
+        f"Persentase = {n_cases} / {denominator} × 100%."
+    )
+    title_scope = f" ({scope_col} sama)" if scope_col else ""
+    title = f"Urutan {chain_str}{title_scope}"
+
+    return AnalysisResult(
+        code=res_code,
+        title=title,
+        rule_text=rule_text,
+        n_cases=n_cases,
+        denominator=denominator,
+        percentage=percentage,
+        mean_cycle_days=_mean_duration(matched_ids, dur),
+        case_ids=matched_ids,
+        per_case=per_case,
+        evidence=evidence,
+        params={
+            "steps": list(clean_steps),
+            "relation": relation,
+            "scope_col": scope_col,
+        },
+    )
