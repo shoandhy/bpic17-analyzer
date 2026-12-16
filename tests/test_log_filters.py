@@ -40,6 +40,11 @@ def test_lifecycle_filter(tiny_log):
     assert len(res.df) > 0
     assert (res.df["lifecycle"].str.lower() == lc.lower()).all()
 
+    res_drop = lf.filter_lifecycle(tiny_log, [lc.upper()], keep=False)
+    assert len(res.df) + len(res_drop.df) == len(tiny_log)
+    if not res_drop.df.empty:
+        assert not (res_drop.df["lifecycle"].astype(str).str.lower() == lc.lower()).any()
+
 
 def test_case_attribute_range_inclusive_keeps_all_events(tiny_log):
     df = _with_extras(tiny_log)
