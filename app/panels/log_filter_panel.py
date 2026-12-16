@@ -227,6 +227,8 @@ class LogFilterPanel(BasePanel):
         self.cmb_act_match.addItem("Berawalan (prefix)", "prefix")
         self.cmb_act_match.addItem("Sama persis", "equals")
         self.txt_act_pattern = _combo()
+        # Tanpa auto-complete: mengetik awalan "A_" tidak boleh berubah jadi nama aktivitas.
+        self.txt_act_pattern.setCompleter(None)
         self.cmb_act_keep = QComboBox()
         self.cmb_act_keep.addItem("Pertahankan event yang cocok", True)
         self.cmb_act_keep.addItem("Buang event yang cocok", False)
