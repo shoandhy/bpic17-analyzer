@@ -405,9 +405,14 @@ class MainWindow(QMainWindow):
             self.load_xes_file(self._path)
 
     def load_xes_file(self, path: str | Path) -> None:
-        if self._loading:
-            return
         path = Path(path)
+        if self._loading:
+            # Jangan abaikan diam-diam: muat file ini setelah pemuatan berjalan selesai,
+            # dan hasil pemuatan lama tidak diterapkan.
+            self._pending_path = path
+            self.statusBar().showMessage(
+                f"Masih memuat file sebelumnya; {path.name} akan dimuat setelahnya…")
+            return
         self._loading = True
         self._start_busy(f"Memuat {path.name}…")
         run_in_background(
@@ -417,9 +422,20 @@ class MainWindow(QMainWindow):
             on_error=self._on_load_error,
         )
 
+    def _take_pending(self) -> bool:
+        """Jika ada impor yang mengantre, mulai sekarang dan kembalikan True."""
+        pending = getattr(self, "_pending_path", None)
+        if pending is None:
+            return False
+        self._pending_path = None
+        self.load_xes_file(pending)
+        return True
+
     def _on_loaded(self, path: Path, payload: Any) -> None:
         self._loading = False
         self._end_busy()
+        if self._take_pending():
+            return  # pengguna sudah memilih file lain: hasil ini tidak diterapkan
         df, loaded, durations = payload
         self._path = path
         self.set_log(df, durations, source=path.name, loaded=loaded)
@@ -429,6 +445,8 @@ class MainWindow(QMainWindow):
     def _on_load_error(self, message: str, details: str) -> None:
         self._loading = False
         self._end_busy()
+        if self._take_pending():
+            return
         self._report_error("Gagal memuat XES", message, details)
 
     def set_log(self, df: pd.DataFrame, durations: pd.Series, source: str = "",
