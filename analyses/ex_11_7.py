@@ -32,6 +32,27 @@ DEFAULT_PARAMS: dict[str, str] = {
 }
 
 
+def resolve_activity(df: pd.DataFrame, activity: str) -> str:
+    """Kembalikan ejaan aktivitas PERSIS seperti di log untuk teks ``activity``.
+
+    Beberapa nama di BPIC17 punya spasi di ujung (mis. ``'W_Shortened completion '``).
+    Jika teks sama persis dengan nama di log, dipakai apa adanya; jika tidak, dicocokkan
+    setelah spasi ujung kedua sisi dibuang. Jika tetap tidak ada, teks asli dikembalikan
+    (hasilnya 0 case, bukan error).
+    """
+    text = str(activity)
+    if df.empty or "activity" not in df.columns:
+        return text
+    names = pd.Index(df["activity"].dropna().astype(str).unique())
+    if text in names:
+        return text
+    stripped = text.strip()
+    for name in names:
+        if name.strip() == stripped:
+            return name
+    return text
+
+
 def filter_contains(df: pd.DataFrame, activity: str) -> set[str]:
     """Kembalikan himpunan case_id yang memuat minimal satu event dengan ``activity``.
 
@@ -266,9 +287,9 @@ def run_single_filter(
         - ``"last"``: event terakhir trace adalah ``activity``
         - ``"first"``: event pertama trace adalah ``activity``
     """
-    act = str(activity).strip()
-    if not act:
+    if not str(activity).strip():
         raise ValueError("Nama aktivitas tidak boleh kosong.")
+    act = resolve_activity(df, str(activity))
     if mode not in ("contains", "not_contains", "last", "first"):
         raise ValueError(f"Mode filter tidak dikenal: {mode!r}")
 

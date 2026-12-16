@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from analyses.ex_11_7 import resolve_activity
 from analyses import ex_11_22, optional
 from app.panels.base import BasePanel
 from app.panels.case_explorer import DataFrameModel
@@ -610,6 +611,7 @@ class Ex1122Panel(BasePanel):
             extra_cols = [
                 c for c in df.columns
                 if c not in CANONICAL_COLUMNS and not c.startswith("case:")
+                and c != "tz_offset_min"
             ]
             for col in extra_cols:
                 self.cmb_scope.addItem(f"Nilai atribut sama: {col}", col)
@@ -704,8 +706,8 @@ class Ex1122Panel(BasePanel):
         if self._df is None or self._durations is None or self._running_seq:
             return
         combos = self._all_step_combos()
-        steps = [c.currentText().strip() for c in combos]
-        if any(not s for s in steps) or len(steps) < 2:
+        steps = [resolve_activity(self._df, c.currentText()) for c in combos]
+        if any(not s.strip() for s in steps) or len(steps) < 2:
             QMessageBox.information(
                 self,
                 "Langkah belum lengkap",
@@ -981,8 +983,8 @@ class Ex1122Panel(BasePanel):
         self._running_opt = True
         self.btn_run_opt.setEnabled(False)
         threshold = float(self.spin_threshold.value())
-        act1 = self.cmb_opt_act1.currentText().strip() or None
-        act2 = self.cmb_opt_act2.currentText().strip() or None
+        act1 = resolve_activity(self._df, self.cmb_opt_act1.currentText()) if self.cmb_opt_act1.currentText().strip() else None
+        act2 = resolve_activity(self._df, self.cmb_opt_act2.currentText()) if self.cmb_opt_act2.currentText().strip() else None
         if act1:
             self.compare_model._headers["accepted_rate_pct"] = f"{act1} (%)"
         if act2:

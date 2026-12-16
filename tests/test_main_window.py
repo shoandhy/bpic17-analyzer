@@ -26,6 +26,7 @@ def test_sidebar_order(window):
         "Filter Aktivitas & Endpoint",
         "Pengulangan & Resource",
         "Urutan & Durasi Case",
+        "Filter Event Log",
         "Process Discovery",
         "Visualisasi Petri Net",
         "Evaluasi Model",

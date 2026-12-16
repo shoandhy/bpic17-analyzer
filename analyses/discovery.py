@@ -28,17 +28,20 @@ import pandas as pd
 
 ALPHA = "alpha"
 INDUCTIVE = "inductive"
+HEURISTIC = "heuristic"
 
 #: Nama tampilan tiap algoritma.
 ALGORITHM_LABELS: dict[str, str] = {
     ALPHA: "Alpha Miner",
     INDUCTIVE: "Inductive Miner",
+    HEURISTIC: "Heuristics Miner",
 }
 
 #: Parameter baseline wajib per algoritma (Alpha: default PM4Py; Inductive: noise 0.0).
 DEFAULT_PARAMS: dict[str, dict[str, Any]] = {
     ALPHA: {},
     INDUCTIVE: {"noise_threshold": 0.0},
+    HEURISTIC: {},  # parameter default PM4Py
 }
 
 REQUIRED_COLUMNS: tuple[str, ...] = ("case_id", "activity", "timestamp")
@@ -66,6 +69,8 @@ class DiscoveryResult:
     n_places: int = 0
     n_transitions: int = 0
     n_arcs: int = 0
+    n_visible_transitions: int = 0
+    n_silent_transitions: int = 0
     log_label: str = ""  # mis. "Seluruh log (1050 case)" atau "Subset: 100 case pertama ..."
 
     @property
@@ -91,6 +96,8 @@ class DiscoveryResult:
             "n_places": self.n_places,
             "n_transitions": self.n_transitions,
             "n_arcs": self.n_arcs,
+            "n_visible_transitions": self.n_visible_transitions,
+            "n_silent_transitions": self.n_silent_transitions,
         }
 
 
@@ -142,6 +149,8 @@ def _run_algorithm(algorithm: str, log: pd.DataFrame, params: dict[str, Any]):
         return pm4py.discover_petri_net_alpha(log, **params)
     if algorithm == INDUCTIVE:
         return pm4py.discover_petri_net_inductive(log, **params)
+    if algorithm == HEURISTIC:
+        return pm4py.discover_petri_net_heuristics(log, **params)
     raise DiscoveryError(f"Algoritma tidak dikenal: {algorithm!r}")
 
 
@@ -200,5 +209,69 @@ def discover(
         n_places=len(net.places),
         n_transitions=len(net.transitions),
         n_arcs=len(net.arcs),
+        n_visible_transitions=sum(1 for t in net.transitions if t.label is not None),
+        n_silent_transitions=sum(1 for t in net.transitions if t.label is None),
         log_label=label,
     )
+
+
+# --- Hubungan antar aktivitas pada model -------------------------------------------------
+def _neighbours(net: Any, transition: Any, incoming: bool) -> list[str]:
+    """Label transition tetangga lewat satu place (τ untuk silent)."""
+    out: set[str] = set()
+    arcs = transition.in_arcs if incoming else transition.out_arcs
+    for arc in arcs:
+        place = arc.source if incoming else arc.target
+        nxt = place.in_arcs if incoming else place.out_arcs
+        names = [(a.source if incoming else a.target) for a in nxt]
+        if not names:
+            out.add("[source]" if incoming else "[sink]")
+        for t in names:
+            out.add(t.label if t.label is not None else "τ")
+    return sorted(out)
+
+
+def activity_relations(result: DiscoveryResult, activities: list[str]) -> dict[str, Any]:
+    """Relasi berpasangan aktivitas menurut PERILAKU model (footprint reachability graph PM4Py)
+    + struktur lokal (pendahulu/penerus langsung lewat satu place).
+
+    Relasi: "sekuensial (a → b)", "sekuensial (b → a)", "paralel (a ∥ b)",
+    "pilihan/eksklusif (a # b)". Mengembalikan dict berisi ``pairs`` (list baris) dan
+    ``structure`` (list baris), serta ``error`` jika footprint gagal dihitung.
+    """
+    from pm4py.algo.discovery.footprints import algorithm as footprints
+
+    net = result.net
+    labels = {t.label for t in net.transitions if t.label is not None}
+    acts = [a for a in activities if a]
+    missing = [a for a in acts if a not in labels]
+    pairs: list[dict[str, str]] = []
+    error = ""
+    try:
+        fp = footprints.apply(net, result.initial_marking, result.final_marking,
+                              variant=footprints.Variants.PETRI_REACH_GRAPH)
+        seq, par = set(fp.get("sequence", set())), set(fp.get("parallel", set()))
+        for i, a in enumerate(acts):
+            for b in acts[i + 1:]:
+                if a in missing or b in missing:
+                    rel = "tidak ada di model"
+                elif (a, b) in par or (b, a) in par:
+                    rel = f"paralel ({a} ∥ {b})"
+                elif (a, b) in seq:
+                    rel = f"sekuensial ({a} → {b})"
+                elif (b, a) in seq:
+                    rel = f"sekuensial ({b} → {a})"
+                else:
+                    rel = f"pilihan / tidak berurutan langsung ({a} # {b})"
+                pairs.append({"aktivitas_1": a, "aktivitas_2": b, "relasi": rel})
+    except Exception as exc:  # model tak terbatas / terlalu besar
+        error = f"Footprint gagal dihitung: {type(exc).__name__}: {exc}"
+    structure = []
+    for a in acts:
+        for t in (t for t in net.transitions if t.label == a):
+            structure.append({
+                "aktivitas": a,
+                "pendahulu": ", ".join(_neighbours(net, t, True)),
+                "penerus": ", ".join(_neighbours(net, t, False)),
+            })
+    return {"pairs": pairs, "structure": structure, "missing": missing, "error": error}

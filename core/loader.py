@@ -145,6 +145,41 @@ def validate(df_raw: pd.DataFrame) -> tuple[list[str], list[str]]:
     return errors, warnings
 
 
+TZ_OFFSET_COL = "tz_offset_min"
+
+_TS_RE = None
+
+
+def read_original_offsets(path: str | Path, n_events: int) -> Optional[np.ndarray]:
+    """Offset zona waktu ASLI (menit) tiap event, urut file, dari teks XES.
+
+    PM4Py mengubah timestamp ke UTC sehingga offset asli (mis. +01:00/+02:00) hilang.
+    Fungsi ini membaca ulang nilai ``time:timestamp`` di file (di luar blok ``<global>``).
+    Mengembalikan ``None`` jika jumlahnya tidak sama dengan ``n_events`` (tidak dipakai).
+    """
+    import gzip
+    import re
+
+    p = Path(path)
+    opener = gzip.open if p.suffix == ".gz" else open
+    try:
+        with opener(p, "rb") as fh:
+            text = fh.read().decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    text = re.sub(r"<global\b.*?</global>", "", text, flags=re.S)
+    vals = re.findall(r'<date\s+key="time:timestamp"\s+value="([^"]+)"', text)
+    if len(vals) != n_events:
+        return None
+    out = np.zeros(n_events, dtype="int64")
+    for i, v in enumerate(vals):
+        if v.endswith("Z") or len(v) < 6 or v[-6] not in "+-":
+            continue
+        sign = 1 if v[-6] == "+" else -1
+        out[i] = sign * (int(v[-5:-3]) * 60 + int(v[-2:]))
+    return out
+
+
 def to_canonical(raw: pd.DataFrame) -> pd.DataFrame:
     """Ubah DataFrame hasil ``pm4py.read_xes`` / ``convert_to_dataframe`` ke bentuk kanonik.
 
@@ -192,10 +227,21 @@ def to_canonical(raw: pd.DataFrame) -> pd.DataFrame:
     df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
     df["resource"] = df["resource"].astype("string")
 
+    # Kolom tambahan opsional (setelah 7 kolom kanonik): atribut case asli (mis.
+    # ``case:AMOUNT_REQ``) dan offset zona waktu asli jika tersedia.
+    extras: list[str] = []
+    for col in raw.columns:
+        if str(col).startswith("case:") and col != "case:concept:name":
+            df[str(col)] = raw[col].to_numpy()
+            extras.append(str(col))
+    if TZ_OFFSET_COL in raw.columns:
+        df[TZ_OFFSET_COL] = raw[TZ_OFFSET_COL].to_numpy()
+        extras.append(TZ_OFFSET_COL)
+
     df = df.sort_values(SORT_KEYS, kind="stable").reset_index(drop=True)
     df["event_pos"] = df.groupby("case_id", sort=False).cumcount().astype("int64")
 
-    return df[CANONICAL_COLUMNS]
+    return df[CANONICAL_COLUMNS + extras]
 
 
 def load_xes(
@@ -236,6 +282,9 @@ def load_xes(
         raise LogValidationError("\n".join(errors))
 
     attributes = [str(col) for col in raw.columns]
+    offsets = read_original_offsets(p, len(raw))
+    if offsets is not None:
+        raw = raw.assign(**{TZ_OFFSET_COL: offsets})
     df = to_canonical(raw)
 
     _emit_progress(progress, 90, "Menyusun metadata log…")

@@ -301,8 +301,8 @@ class Ex117Panel(BasePanel):
     def run_analysis(self) -> None:
         if self._df is None or self._durations is None or self._running:
             return
-        act = self.cmb_activity.currentText().strip()
-        if not act:
+        act = self.cmb_activity.currentText()  # jangan strip: nama di log bisa berspasi ujung
+        if not act.strip():
             QMessageBox.information(
                 self,
                 "Aktivitas belum dipilih",
