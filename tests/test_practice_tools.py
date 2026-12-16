@@ -56,16 +56,3 @@ def test_all_status_really_ignores_lifecycle(tiny_log, tiny_durs):
     res = ex_11_15_18.run(tiny_log, tiny_durs, target_activity=act,
                           complete_lifecycle="*", min_count=1)[0]
     assert res.n_cases == tiny_log[tiny_log["activity"] == act]["case_id"].nunique()
-
-
-def test_practice_panel_smoke(qtbot, tiny_log, tiny_durs):
-    from app.panels.practice_panel import PracticePanel
-
-    p = PracticePanel()
-    qtbot.addWidget(p)
-    p.set_log(tiny_log, tiny_durs)
-    p.run_info()
-    qtbot.waitUntil(lambda: "variant" in p.lbl_info.text(), timeout=5000)
-    p.cmb_sub_act.setCurrentText(str(tiny_log["activity"].iloc[0]))
-    p.run_sublog()
-    qtbot.waitUntil(lambda: "memuat" in p.lbl_sub.text(), timeout=5000)

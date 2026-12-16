@@ -611,6 +611,7 @@ class Ex1122Panel(BasePanel):
             extra_cols = [
                 c for c in df.columns
                 if c not in CANONICAL_COLUMNS and not c.startswith("case:")
+                and c != "tz_offset_min"
             ]
             for col in extra_cols:
                 self.cmb_scope.addItem(f"Nilai atribut sama: {col}", col)

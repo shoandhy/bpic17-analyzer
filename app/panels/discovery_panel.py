@@ -17,7 +17,10 @@ from typing import Optional
 import pandas as pd
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QComboBox,
+    QHeaderView,
+    QTableView,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -28,7 +31,14 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from analyses.discovery import ALGORITHM_LABELS, DEFAULT_PARAMS, DiscoveryResult, discover
+from analyses.discovery import (
+    ALGORITHM_LABELS,
+    DEFAULT_PARAMS,
+    DiscoveryResult,
+    activity_relations,
+    discover,
+)
+from app.panels.case_explorer import DataFrameModel
 from app.panels.base import BasePanel
 from app.worker import run_in_background
 
@@ -60,8 +70,9 @@ class DiscoveryPanel(BasePanel):
         title_lbl = QLabel("Process Discovery")
         title_lbl.setStyleSheet("font-size: 22px; font-weight: 700; color: #1d1d1f;")
         subtitle = QLabel(
-            "Menemukan model Petri net dari event log aktif dengan Alpha Miner (parameter "
-            "default) atau Inductive Miner (noise_threshold=0.0) pada event log yang sama."
+            "Menemukan model Petri net dari event log aktif dengan Alpha Miner, Heuristics "
+            "Miner (parameter default PM4Py), atau Inductive Miner (noise_threshold=0.0) "
+            "pada event log yang sama."
         )
         subtitle.setWordWrap(True)
         subtitle.setStyleSheet("color: #707070; font-size: 13px;")
@@ -147,12 +158,122 @@ class DiscoveryPanel(BasePanel):
         layout.addWidget(meta_title)
         layout.addLayout(meta_grid)
         layout.addWidget(note)
+
+        # Perbandingan model yang ditemukan pada sesi/log ini
+        cmp_title = QLabel("Perbandingan Model (log aktif)")
+        cmp_title.setStyleSheet("font-size: 15px; font-weight: 600; color: #1d1d1f; margin-top: 6px;")
+        self._models: dict[str, DiscoveryResult] = {}
+        self.cmp_model = DataFrameModel(headers={
+            "model": "Model", "parameter": "Parameter", "place": "Place",
+            "visible": "Visible transition", "silent": "Silent transition (τ)",
+            "arc": "Arc", "detik": "Waktu (detik)"})
+        self.cmp_table = self._make_table(self.cmp_model)
+        self.cmp_table.setMaximumHeight(150)
+
+        # Hubungan antar aktivitas pada model aktif
+        rel_title = QLabel("Hubungan Aktivitas pada Model Aktif")
+        rel_title.setStyleSheet("font-size: 15px; font-weight: 600; color: #1d1d1f; margin-top: 6px;")
+        self.cmb_rel = [QComboBox() for _ in range(3)]
+        rel_row = QHBoxLayout()
+        for i, c in enumerate(self.cmb_rel, 1):
+            c.setEditable(True)
+            c.setMinimumWidth(150)
+            rel_row.addWidget(QLabel(f"Aktivitas {i}:"))
+            rel_row.addWidget(c, 1)
+        self.btn_rel = QPushButton("Analisis Hubungan")
+        self.btn_rel.clicked.connect(self.run_relations)
+        rel_row.addWidget(self.btn_rel)
+        self.lbl_rel = QLabel(
+            "Relasi dihitung dari perilaku model (footprint reachability graph PM4Py): "
+            "sekuensial, paralel, atau pilihan. Struktur menunjukkan transition sebelum/"
+            "sesudah lewat satu place (τ = silent transition).")
+        self.lbl_rel.setWordWrap(True)
+        self.lbl_rel.setStyleSheet("color: #707070; font-size: 11.5px;")
+        self.rel_pairs_model = DataFrameModel(headers={
+            "aktivitas_1": "Aktivitas 1", "aktivitas_2": "Aktivitas 2", "relasi": "Relasi"})
+        self.rel_struct_model = DataFrameModel(headers={
+            "aktivitas": "Aktivitas", "pendahulu": "Transition sebelum",
+            "penerus": "Transition sesudah"})
+        rel_tables = QHBoxLayout()
+        t1 = self._make_table(self.rel_pairs_model)
+        t2 = self._make_table(self.rel_struct_model)
+        for t in (t1, t2):
+            t.setMaximumHeight(140)
+        rel_tables.addWidget(t1, 1)
+        rel_tables.addWidget(t2, 1)
+
+        layout.addWidget(cmp_title)
+        layout.addWidget(self.cmp_table)
+        layout.addWidget(rel_title)
+        layout.addLayout(rel_row)
+        layout.addWidget(self.lbl_rel)
+        layout.addLayout(rel_tables)
         layout.addStretch(1)
+
+    @staticmethod
+    def _make_table(model: DataFrameModel) -> QTableView:
+        t = QTableView()
+        t.setModel(model)
+        t.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        t.verticalHeader().setVisible(False)
+        t.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        t.horizontalHeader().setStretchLastSection(True)
+        return t
+
+    def _refresh_comparison(self) -> None:
+        rows = [{
+            "model": r.model_name,
+            "parameter": format_params(r.parameters),
+            "place": r.n_places,
+            "visible": r.n_visible_transitions,
+            "silent": r.n_silent_transitions,
+            "arc": r.n_arcs,
+            "detik": round(r.discovery_seconds, 3),
+        } for r in self._models.values()]
+        self.cmp_model.set_frame(pd.DataFrame(rows))
+
+    def run_relations(self) -> None:
+        if self._result is None:
+            self._set_status("Jalankan discovery dulu sebelum analisis hubungan.", error=True)
+            return
+        acts = [c.currentText() for c in self.cmb_rel if c.currentText().strip()]
+        if len(acts) < 2:
+            self._set_status("Pilih minimal dua aktivitas.", error=True)
+            return
+        token = self._token
+        result = self._result
+        self._set_status(f"Menganalisis hubungan pada {result.algorithm_label}…", error=False)
+        run_in_background(
+            activity_relations, result, acts,
+            on_finished=lambda r, t=token, res=result: self._on_relations(t, res, r),
+            on_error=lambda m, d: self._set_status(f"Analisis hubungan gagal: {m}", error=True),
+        )
+
+    def _on_relations(self, token: int, result: DiscoveryResult, rel: dict) -> None:
+        if token != self._token:
+            return
+        self.rel_pairs_model.set_frame(pd.DataFrame(rel["pairs"]))
+        self.rel_struct_model.set_frame(pd.DataFrame(rel["structure"]))
+        msg = f"Hubungan aktivitas pada {result.model_name}."
+        if rel["missing"]:
+            msg += " Tidak ada di model: " + ", ".join(rel["missing"]) + "."
+        if rel["error"]:
+            msg += " " + rel["error"]
+        self._set_status(msg, error=bool(rel["error"]))
 
     # --- Kontrak BasePanel ---------------------------------------------------------------
     def set_log(self, df: pd.DataFrame, durations: pd.Series) -> None:
         self._df = df
         self._token += 1  # hasil discovery untuk log lama tidak boleh muncul
+        self._models.clear()
+        self._refresh_comparison()
+        acts = sorted({str(a) for a in df["activity"].dropna().unique()}) if df is not None and not df.empty else []
+        for c in self.cmb_rel:
+            c.clear()
+            c.addItems(acts)
+            c.setCurrentIndex(-1)
+        self.rel_pairs_model.set_frame(pd.DataFrame())
+        self.rel_struct_model.set_frame(pd.DataFrame())
         self._running = False
         self.reset()
         self._update_ready_state()
@@ -213,8 +334,14 @@ class DiscoveryPanel(BasePanel):
         self.meta_labels["pm4py_version"].setText(m["pm4py_version"])
         self.meta_labels["discovery_seconds"].setText(f"{m['discovery_seconds']:.3f} detik")
         self.meta_labels["model_size"].setText(
-            f"{m['n_places']} place, {m['n_transitions']} transition, {m['n_arcs']} arc"
+            f"{m['n_places']} place, {m['n_transitions']} transition "
+            f"({m['n_visible_transitions']} visible, {m['n_silent_transitions']} silent τ), "
+            f"{m['n_arcs']} arc"
         )
+        self._models[result.model_name + " | " + format_params(result.parameters)] = result
+        self._refresh_comparison()
+        self.rel_pairs_model.set_frame(pd.DataFrame())
+        self.rel_struct_model.set_frame(pd.DataFrame())
         self._set_status(
             f"{result.algorithm_label} selesai dalam {result.discovery_seconds:.3f} detik.",
             error=False,

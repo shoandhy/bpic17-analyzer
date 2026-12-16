@@ -67,7 +67,7 @@ PANEL_SPECS: list[tuple[str, str, str, str]] = [
     ("app.panels.ex117_panel", "Ex117Panel", "Filter Aktivitas & Endpoint", "B"),
     ("app.panels.ex1115_1118_panel", "Ex1115_1118Panel", "Pengulangan & Resource", "C"),
     ("app.panels.ex1122_panel", "Ex1122Panel", "Urutan & Durasi Case", "D"),
-    ("app.panels.practice_panel", "PracticePanel", "Praktek & Sublog", "B"),
+    ("app.panels.log_filter_panel", "LogFilterPanel", "Filter Event Log", "B"),
 ]
 
 #: Modul analisis dalam urutan "Jalankan semua".

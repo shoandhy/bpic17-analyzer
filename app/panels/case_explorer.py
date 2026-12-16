@@ -126,6 +126,9 @@ class DataFrameModel(QAbstractTableModel):
 
     def sort(self, column: int, order: Qt.SortOrder = Qt.SortOrder.AscendingOrder) -> None:
         """Dipanggil QTableView saat header diklik (setSortingEnabled)."""
+        if column < 0:  # indikator -1 = tidak diurutkan (bukan "kolom terakhir")
+            self._sort = None
+            return
         self._sort = (column, order)
         if self._n_rows and column < len(self._columns):
             self.set_frame(self._frame, self._highlight, self._tooltips)

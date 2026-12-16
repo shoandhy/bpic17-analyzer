@@ -18,12 +18,15 @@ from PySide6.QtWidgets import (
     QLabel,
     QMessageBox,
     QPushButton,
+    QTableView,
+    QHeaderView,
     QTextEdit,
     QVBoxLayout,
 )
 
 from analyses.model_evaluation import ModelEvaluationResult, evaluate_model
 from app.panels.base import BasePanel
+from app.panels.case_explorer import DataFrameModel
 from app.worker import run_in_background
 
 
@@ -139,6 +142,29 @@ class EvaluationPanel(BasePanel):
         layout.addWidget(quality_lbl)
         layout.addLayout(grid, 1)
 
+        # Tabel perbandingan seluruh model yang sudah dievaluasi pada log aktif
+        cmp_bar = QHBoxLayout()
+        cmp_lbl = QLabel("Tabel Perbandingan Model (log evaluasi aktif)")
+        cmp_lbl.setStyleSheet("font-size: 15px; font-weight: 600; color: #1d1d1f; margin-top: 6px;")
+        self.btn_clear_cmp = QPushButton("Kosongkan Tabel")
+        self.btn_clear_cmp.clicked.connect(self.clear_comparison)
+        cmp_bar.addWidget(cmp_lbl)
+        cmp_bar.addStretch(1)
+        cmp_bar.addWidget(self.btn_clear_cmp)
+        self._compared: dict[str, ModelEvaluationResult] = {}
+        self.cmp_model = DataFrameModel()
+        self.cmp_table = QTableView()
+        self.cmp_table.setModel(self.cmp_model)
+        self.cmp_table.verticalHeader().setVisible(False)
+        self.cmp_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.cmp_table.setMinimumHeight(190)
+        self.lbl_cmp_note = QLabel("")
+        self.lbl_cmp_note.setWordWrap(True)
+        self.lbl_cmp_note.setStyleSheet("color: #707070; font-size: 11.5px;")
+        layout.addLayout(cmp_bar)
+        layout.addWidget(self.cmp_table)
+        layout.addWidget(self.lbl_cmp_note)
+
     # --- Kontrak BasePanel ---------------------------------------------------------------
     def set_log(self, df: pd.DataFrame, durations: pd.Series) -> None:
         self._df = df
@@ -147,6 +173,8 @@ class EvaluationPanel(BasePanel):
         self._net = self._im = self._fm = None
         self._model_name = ""
         self.lbl_model_info.setText("Model aktif: belum ada model Petri net.")
+        self._compared.clear()
+        self._refresh_comparison()
         self.reset()
         self._update_ready_state()
 
@@ -172,6 +200,39 @@ class EvaluationPanel(BasePanel):
             self.card_simplicity,
         ):
             card.set_value("—", "")
+
+    def clear_comparison(self) -> None:
+        self._compared.clear()
+        self._refresh_comparison()
+
+    def comparison_frame(self) -> pd.DataFrame:
+        """Tabel: baris Parameter (Soundness + 4 metrik), kolom tiap model."""
+        if not self._compared:
+            return pd.DataFrame()
+        data: dict[str, list[str]] = {
+            "Parameter": ["Soundness", "Fitness", "Precision", "Generalization", "Simplicity"]}
+        for name, r in self._compared.items():
+            data[name] = [r.soundness.status] + [m.display_value for m in r.metrics()]
+        return pd.DataFrame(data)
+
+    def _refresh_comparison(self) -> None:
+        self.cmp_model.set_frame(self.comparison_frame())
+        notes = []
+        for name, r in self._compared.items():
+            if r.soundness.error:
+                notes.append(f"{name}: soundness N/A — {r.soundness.error}")
+            elif r.soundness.is_sound is False:
+                reasons = [ln.strip() for ln in (r.soundness.diagnostics or "").splitlines()
+                           if ln.strip() and ln.strip() not in ("Input is ok.",)
+                           and not ln.strip().startswith("Petri Net is a workflow net")]
+                reason = reasons[0] if reasons else "lihat diagnostik WOFLAN"
+                if len(reason) > 220:
+                    reason = reason[:220] + "…"
+                notes.append(f"{name}: Not Sound — {reason}")
+            for m in r.metrics():
+                if m.error:
+                    notes.append(f"{name}: {m.name} N/A — {m.error}")
+        self.lbl_cmp_note.setText("\n".join(notes))
 
     def last_result(self) -> Optional[ModelEvaluationResult]:
         return self._last_result
@@ -246,6 +307,8 @@ class EvaluationPanel(BasePanel):
             result.simplicity.error or "Petri net simplicity (default)",
         )
 
+        self._compared[result.model_name] = result
+        self._refresh_comparison()
         self.lbl_status.setText(f"Evaluasi selesai untuk {result.model_name}.")
         self._update_ready_state()
         self.evaluation_ready.emit(result)
