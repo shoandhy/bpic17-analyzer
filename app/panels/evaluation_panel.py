@@ -11,6 +11,7 @@ from typing import Any, Optional
 import pandas as pd
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
+    QComboBox,
     QFrame,
     QGridLayout,
     QGroupBox,
@@ -74,6 +75,7 @@ class EvaluationPanel(BasePanel):
         self._im: Any = None
         self._fm: Any = None
         self._model_name: str = ""
+        self._saved_models: dict[str, tuple[Any, Any, Any]] = {}
         self._last_result: Optional[ModelEvaluationResult] = None
         self._running = False
         self._build_ui()
@@ -87,6 +89,14 @@ class EvaluationPanel(BasePanel):
         )
         header.setWordWrap(True)
         header.setStyleSheet("color: #707070; font-size: 13px;")
+
+        self.cmb_model = QComboBox()
+        self.cmb_model.setMinimumWidth(260)
+        self.cmb_model.setEnabled(False)
+        self.cmb_model.currentIndexChanged.connect(self._on_model_selected)
+        model_pick_row = QHBoxLayout()
+        model_pick_row.addWidget(QLabel("Model tersimpan:"))
+        model_pick_row.addWidget(self.cmb_model, 1)
 
         self.lbl_model_info = QLabel("Model aktif: belum ada model Petri net.")
         self.lbl_pm4py = QLabel("Versi PM4Py: —")
@@ -102,6 +112,7 @@ class EvaluationPanel(BasePanel):
 
         top_bar = QHBoxLayout()
         info_col = QVBoxLayout()
+        info_col.addLayout(model_pick_row)
         info_col.addWidget(self.lbl_model_info)
         info_col.addWidget(self.lbl_pm4py)
         top_bar.addLayout(info_col, 1)
@@ -172,6 +183,11 @@ class EvaluationPanel(BasePanel):
         # Model lama ditemukan dari log sebelumnya: buang agar tidak dievaluasi pada log baru.
         self._net = self._im = self._fm = None
         self._model_name = ""
+        self._saved_models.clear()
+        self.cmb_model.blockSignals(True)
+        self.cmb_model.clear()
+        self.cmb_model.setEnabled(False)
+        self.cmb_model.blockSignals(False)
         self.lbl_model_info.setText("Model aktif: belum ada model Petri net.")
         self._compared.clear()
         self._refresh_comparison()
@@ -184,9 +200,27 @@ class EvaluationPanel(BasePanel):
         self._im = im
         self._fm = fm
         self._model_name = model_name or "Petri Net"
+        if net is not None:
+            self._saved_models[self._model_name] = (net, im, fm)
+            self.cmb_model.blockSignals(True)
+            idx = self.cmb_model.findData(self._model_name)
+            if idx < 0:
+                self.cmb_model.addItem(self._model_name, self._model_name)
+                idx = self.cmb_model.count() - 1
+            self.cmb_model.setCurrentIndex(idx)
+            self.cmb_model.setEnabled(True)
+            self.cmb_model.blockSignals(False)
         self.lbl_model_info.setText(f"Model aktif: <b>{self._model_name}</b>")
         self.reset()
         self._update_ready_state()
+
+    def _on_model_selected(self, index: int) -> None:
+        if index < 0 or self._running:
+            return
+        name = self.cmb_model.itemData(index)
+        if name and name in self._saved_models:
+            net, im, fm = self._saved_models[name]
+            self.set_model(net, im, fm, model_name=name)
 
     def reset(self) -> None:
         self._last_result = None

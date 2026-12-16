@@ -42,6 +42,7 @@ from PySide6.QtGui import (
 from PySide6.QtSvg import QSvgGenerator
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QFileDialog,
     QFrame,
     QGraphicsEllipseItem,
@@ -943,6 +944,7 @@ class PetriNetVizPanel(BasePanel):
         self._im: Any = None
         self._fm: Any = None
         self._model_name: str = ""
+        self._saved_models: dict[str, tuple[Any, Any, Any]] = {}
         self._summary: Optional[_ModelSummary] = None
         self._has_diagram: bool = False
         self.last_error: str = ""
@@ -959,7 +961,15 @@ class PetriNetVizPanel(BasePanel):
         )
         header.setWordWrap(True)
 
-        # Baris info model & marking
+        # Baris info model & pemilih model tersimpan
+        self.cmb_model = QComboBox()
+        self.cmb_model.setMinimumWidth(260)
+        self.cmb_model.setEnabled(False)
+        self.cmb_model.currentIndexChanged.connect(self._on_model_selected)
+        model_row = QHBoxLayout()
+        model_row.addWidget(QLabel("Model tersimpan:"))
+        model_row.addWidget(self.cmb_model, 1)
+
         self.lbl_model = QLabel("Model aktif: belum ada model Petri net.")
         self.lbl_model.setWordWrap(True)
         self.lbl_markings = QLabel("Initial Marking (IM): — · Final Marking (FM): —")
@@ -1027,6 +1037,7 @@ class PetriNetVizPanel(BasePanel):
 
         layout = QVBoxLayout(self)
         layout.addWidget(header)
+        layout.addLayout(model_row)
         layout.addWidget(self.lbl_model)
         layout.addWidget(self.lbl_markings)
         layout.addLayout(toolbar)
@@ -1038,7 +1049,20 @@ class PetriNetVizPanel(BasePanel):
     def set_log(self, df: pd.DataFrame, durations: pd.Series) -> None:
         """Simpan referensi log baru dan bersihkan visualisasi model lama."""
         self._df = df
+        self._saved_models.clear()
+        self.cmb_model.blockSignals(True)
+        self.cmb_model.clear()
+        self.cmb_model.setEnabled(False)
+        self.cmb_model.blockSignals(False)
         self.reset()
+
+    def _on_model_selected(self, index: int) -> None:
+        if index < 0:
+            return
+        name = self.cmb_model.itemData(index)
+        if name and name in self._saved_models:
+            net, im, fm = self._saved_models[name]
+            self.set_model(net, im, fm, model_name=name)
 
     def reset(self) -> None:
         """Kosongkan kanvas Petri net dan reset label status."""
@@ -1072,7 +1096,20 @@ class PetriNetVizPanel(BasePanel):
             return self._handle_render_failure(
                 f"Objek hasil discovery tidak lengkap: {exc}"
             )
+        if net is not None:
+            self._register_saved_model(name, net, im, fm)
         return self.set_model(net, im, fm, model_name=name)
+
+    def _register_saved_model(self, name: str, net: Any, im: Any, fm: Any) -> None:
+        self._saved_models[name] = (net, im, fm)
+        self.cmb_model.blockSignals(True)
+        idx = self.cmb_model.findData(name)
+        if idx < 0:
+            self.cmb_model.addItem(name, name)
+            idx = self.cmb_model.count() - 1
+        self.cmb_model.setCurrentIndex(idx)
+        self.cmb_model.setEnabled(True)
+        self.cmb_model.blockSignals(False)
 
     def set_model(
         self,
