@@ -143,16 +143,21 @@ def filter_activity(df: pd.DataFrame, pattern: str, match: str = "prefix",
 
 
 def filter_lifecycle(df: pd.DataFrame, values: Iterable[str],
+                     keep: bool = True,
                      source_name: str = "Log asli") -> FilterResult:
-    """Pertahankan hanya EVENT dengan lifecycle transition di ``values`` (tanpa beda kapital)."""
+    """Pertahankan (atau buang) EVENT dengan lifecycle transition di ``values`` (tanpa beda kapital)."""
     vals = {str(v).strip().lower() for v in values}
     lc = df["lifecycle"].astype("object").map(
         lambda v: None if v is None or pd.isna(v) else str(v).lower())
-    sub = _finalize(df[lc.isin(vals)])
+    mask = lc.isin(vals)
+    if not keep:
+        mask = ~mask
+    sub = _finalize(df[mask])
     shown = ", ".join(sorted(v.upper() for v in vals))
+    verb = "Hanya event dengan" if keep else "Buang event dengan"
     return FilterResult(
-        name=f"Lifecycle = {shown}",
-        rule_text=f"[Level event] Hanya event dengan lifecycle:transition ∈ {{{shown}}}.",
+        name=f"Lifecycle = {shown}" + ("" if keep else " (dibuang)"),
+        rule_text=f"[Level event] {verb} lifecycle:transition ∈ {{{shown}}}.",
         df=sub, source_name=source_name,
         info={"removed_activities": removed_activities(df, sub)},
     )
