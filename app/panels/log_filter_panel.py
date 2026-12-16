@@ -57,13 +57,13 @@ QCalendarWidget QAbstractItemView:enabled {
 """
 
 FILTERS = [
-    ("activity", "1. Activity filtering (level event)"),
-    ("lifecycle", "2. Lifecycle filtering (level event)"),
-    ("attribute", "3. Case attribute filtering (rentang numerik)"),
-    ("contains", "4. Case activity filtering (pertahankan semua event)"),
-    ("startend", "5. Start & end activity filtering"),
-    ("time", "6. Time filtering (case dimulai dalam rentang)"),
-    ("variant", "7. Variant filtering (top-k variant)"),
+    ("activity", "Activity filtering (level event)"),
+    ("lifecycle", "Lifecycle filtering (level event)"),
+    ("attribute", "Case attribute filtering (rentang numerik)"),
+    ("contains", "Case activity filtering (pertahankan semua event)"),
+    ("startend", "Start & end activity filtering"),
+    ("time", "Time filtering (case dimulai dalam rentang)"),
+    ("variant", "Variant filtering (top-k variant)"),
 ]
 
 SOURCE_ORIGINAL = "__original__"
