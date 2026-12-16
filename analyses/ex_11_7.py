@@ -64,6 +64,14 @@ def filter_contains(df: pd.DataFrame, activity: str) -> set[str]:
     return {str(c) for c in df.loc[mask, "case_id"].unique()}
 
 
+def filter_not_contains(df: pd.DataFrame, activity: str) -> set[str]:
+    """Kembalikan himpunan case_id yang sama sekali TIDAK memuat event dengan ``activity``."""
+    if df.empty:
+        return set()
+    all_ids = {str(c) for c in df["case_id"].unique()}
+    return all_ids - filter_contains(df, activity)
+
+
 def filter_endpoint(
     df: pd.DataFrame, activity: str, position: str = "last"
 ) -> set[str]:
@@ -275,7 +283,7 @@ def run_single_filter(
 
     ``mode``:
         - ``"contains"``: case memuat minimal 1 event dengan ``activity``
-        - ``"not_contains"``: case TIDAK memuat satu pun event ``activity``
+        - ``"not_contains"``: case sama sekali tidak memuat event dengan ``activity``
         - ``"last"``: event terakhir trace adalah ``activity``
         - ``"first"``: event pertama trace adalah ``activity``
     """
@@ -307,15 +315,15 @@ def run_single_filter(
             "(dihitung satu kali per case; durasi diambil dari seluruh event case)."
         )
     elif mode == "not_contains":
-        has = filter_contains(df, act)
-        matched_ids = [c for c in all_case_ids if c not in has]
+        matched_ids = sorted(filter_not_contains(df, act))
         ev = empty_evidence
-        per_case = _build_per_case(matched_ids, dur)
+        counts = pd.Series(0, index=matched_ids, dtype="int64")
+        per_case = _build_per_case(matched_ids, dur, ("n_matching_events", counts))
         res_code = code or f"FLT.not_contains:{act}"
         title = f"Case tidak memuat '{act}'"
         rule_text = (
-            f"Case tidak memuat satu pun event dengan activity = '{act}' "
-            f"(= total case − case yang memuat; durasi diambil dari seluruh event case)."
+            f"Case sama sekali tidak memuat event dengan activity = '{act}' "
+            "(0 kemunculan di dalam trace; durasi diambil dari seluruh event case)."
         )
     else:
         matched_ids = sorted(filter_endpoint(df, act, position=mode))

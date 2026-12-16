@@ -8,6 +8,7 @@ import json
 
 import pandas as pd
 import pytest
+from PySide6.QtCore import Qt
 
 from analyses import ex_11_7, ex_11_22, optional
 from app.panels.ex1122_panel import Ex1122Panel
@@ -264,3 +265,37 @@ def test_ex1122_panel_runs_renders_timeline_and_emits_signals(qtbot, synth_log, 
     assert panel.case_model.rowCount() == 0
     assert panel.opt_case_model.rowCount() == 0
     assert panel.btn_run.isEnabled()
+
+
+def test_ex1122_multi_step_and_directly_follows(qtbot, synth_log, synth_durs):
+    # Pada cancel_then_other_then_accepted terdapat event sela di antara O_Cancelled dan O_Accepted
+    res_ev = ex_11_22.run_sequence_chain(
+        synth_log, synth_durs, steps=["O_Cancelled", "O_Accepted"], relation="eventually"
+    )
+    res_dir = ex_11_22.run_sequence_chain(
+        synth_log, synth_durs, steps=["O_Cancelled", "O_Accepted"], relation="directly"
+    )
+    assert "cancel_then_other_then_accepted" in res_ev.case_ids
+    assert "cancel_then_other_then_accepted" not in res_dir.case_ids
+
+    # Uji GUI 3 langkah (+ Tambah Langkah) lalu Clear
+    panel = Ex1122Panel()
+    qtbot.addWidget(panel)
+    panel.set_log(synth_log, synth_durs)
+    first_act = str(synth_log.loc[synth_log["case_id"] == "cancel_then_other_then_accepted", "activity"].iloc[0])
+    panel.cmb_first.setCurrentText(first_act)
+    panel.cmb_then.setCurrentText("O_Cancelled")
+    qtbot.mouseClick(panel.btn_add_step, Qt.MouseButton.LeftButton)
+    assert len(panel._all_step_combos()) == 3
+    cmb_third = panel._all_step_combos()[2]
+    cmb_third.setCurrentText("O_Accepted")
+
+    with qtbot.waitSignal(panel.results_ready, timeout=5000) as blocker:
+        panel.run_analysis()
+    res_3 = blocker.args[0][0]
+    assert "cancel_then_other_then_accepted" in res_3.case_ids
+    assert res_3.params["steps"] == [first_act, "O_Cancelled", "O_Accepted"]
+
+    panel.clear_sequence_tab()
+    assert len(panel._all_step_combos()) == 2
+    assert panel.cmb_first.currentText() == ""
