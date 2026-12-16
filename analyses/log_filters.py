@@ -73,6 +73,23 @@ def activity_table(df: pd.DataFrame) -> pd.DataFrame:
     return out.reset_index().sort_values("n_cases", ascending=False, kind="stable")[cols]
 
 
+def variant_table(df: pd.DataFrame) -> pd.DataFrame:
+    """Tabel process variant di ``df``: peringkat, jumlah case, % case, dan urutan aktivitas."""
+    cols = ["rank", "n_cases", "pct", "variant"]
+    if df.empty:
+        return pd.DataFrame(columns=cols)
+    var = case_variants(df)
+    if var.empty:
+        return pd.DataFrame(columns=cols)
+    counts = var.value_counts()
+    return pd.DataFrame({
+        "rank": range(1, len(counts) + 1),
+        "n_cases": counts.to_numpy(),
+        "pct": counts.to_numpy() / len(var) * 100.0,
+        "variant": counts.index,
+    })[cols]
+
+
 def cases_with(df: pd.DataFrame, activity: str, contains: bool = True) -> list[str]:
     """Case (urut) yang memuat / tidak memuat ``activity``."""
     act = resolve_activity(df, activity)
@@ -222,9 +239,16 @@ def filter_case_start_time(df: pd.DataFrame, start, end,
 def filter_top_variants(df: pd.DataFrame, k: int = 5,
                         source_name: str = "Log asli") -> FilterResult:
     """Case yang termasuk ``k`` process variant dengan frekuensi tertinggi."""
+    k = int(k)
+    if df.empty:
+        return FilterResult(
+            name=f"Top {k} variant",
+            rule_text=f"[Level case] Case yang termasuk {k} process variant dengan frekuensi tertinggi.",
+            df=df.copy(), source_name=source_name,
+            info={"variants": variant_table(df), "tie_note": ""},
+        )
     var = case_variants(df)
     counts = var.value_counts()
-    k = int(k)
     top = counts.head(k)
     ids = var[var.isin(top.index)].index
     table = pd.DataFrame({"rank": range(1, len(top) + 1), "n_cases": top.to_numpy(),

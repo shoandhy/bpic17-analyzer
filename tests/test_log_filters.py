@@ -116,6 +116,24 @@ def test_log_filter_panel_smoke(qtbot, tiny_log, tiny_durs):
     p.run_filter()
     qtbot.waitUntil(lambda: p._current is not None, timeout=5000)
     assert p.cmb_source.count() == 2  # log asli + hasil F1
+    # Tab Variant harus terisi untuk semua jenis filter (bukan hanya top-k variant)
+    expected_vars = lf.log_stats(p._current.df)["n_variants"]
+    assert p.var_model.rowCount() == expected_vars > 0
+    assert list(p.var_model.frame().columns) == ["rank", "n_cases", "pct", "variant"]
     p.cmb_an_act.setCurrentText(str(p._current.df["activity"].iloc[0]))
     p.analyze_activity(False)
     assert "TIDAK mengandung" in p.txt_an.toPlainText()
+
+
+def test_variant_table_and_empty_top_variants(tiny_log):
+    vt = lf.variant_table(tiny_log)
+    stats = lf.log_stats(tiny_log)
+    assert len(vt) == stats["n_variants"]
+    assert vt["n_cases"].sum() == stats["n_cases"]
+    assert vt["pct"].sum() == pytest.approx(100.0)
+
+    empty = tiny_log.iloc[0:0].copy()
+    assert lf.variant_table(empty).empty
+    res_empty = lf.filter_top_variants(empty, 5)
+    assert res_empty.df.empty
+    assert res_empty.info["variants"].empty

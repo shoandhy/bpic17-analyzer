@@ -8,7 +8,6 @@ Komputasi di ``analyses.log_filters`` lewat ``app.worker.run_in_background``.
 
 from __future__ import annotations
 
-import html
 from typing import Callable, Optional
 
 import pandas as pd
@@ -187,11 +186,6 @@ class LogFilterPanel(BasePanel):
         for c in (self.card_cases, self.card_events, self.card_acts, self.card_vars):
             cards.addWidget(c, 1)
 
-        self.lbl_rule = QLabel("")
-        self.lbl_rule.setWordWrap(True)
-        self.lbl_rule.setTextFormat(Qt.TextFormat.RichText)
-        self.lbl_rule.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-
         self.tabs = QTabWidget()
         self.act_model = DataFrameModel(headers={
             "activity": "Aktivitas", "n_events": "Event", "n_cases": "Case",
@@ -209,7 +203,6 @@ class LogFilterPanel(BasePanel):
         lay.addWidget(sub)
         lay.addLayout(top)
         lay.addLayout(cards)
-        lay.addWidget(self.lbl_rule)
         lay.addWidget(self.tabs, 1)
         self._update_enabled()
 
@@ -347,7 +340,6 @@ class LogFilterPanel(BasePanel):
         self._current_key = ""
         for c in (self.card_cases, self.card_events, self.card_acts, self.card_vars):
             c.set(None, None)
-        self.lbl_rule.setText("")
         for m in (self.act_model, self.ev_model, self.var_model):
             m.set_frame(pd.DataFrame())
         self.txt_an.clear()
@@ -445,7 +437,10 @@ class LogFilterPanel(BasePanel):
 
         def compute():
             res = fn(*args, **kw)
-            return res, lf.log_stats(src), lf.log_stats(res.df), lf.activity_table(res.df)
+            variants = res.info.get("variants")
+            if not isinstance(variants, pd.DataFrame):
+                variants = lf.variant_table(res.df)
+            return res, lf.log_stats(src), lf.log_stats(res.df), lf.activity_table(res.df), variants
 
         def failed(msg: str, det: str, t: int = token) -> None:
             if t == self._token:
@@ -458,7 +453,7 @@ class LogFilterPanel(BasePanel):
         )
 
     def _on_done(self, token: int, res: lf.FilterResult, before: dict, after: dict,
-                 acts: pd.DataFrame) -> None:
+                 acts: pd.DataFrame, variants: pd.DataFrame) -> None:
         if token != self._token:
             return
         self._running = False
@@ -473,27 +468,12 @@ class LogFilterPanel(BasePanel):
         self.card_acts.set(after["n_activities"], before["n_activities"])
         self.card_vars.set(after["n_variants"], before["n_variants"])
 
-        esc = html.escape
-        lines = [f"<b>{esc(key)}</b> (sumber: {esc(res.source_name)})", esc(res.rule_text)]
-        info = res.info
-        if "removed_activities" in info:
-            rem = info["removed_activities"]
-            lines.append("<b>Aktivitas yang tidak muncul lagi:</b> "
-                         + (esc(", ".join(rem)) if rem else "tidak ada"))
-        if "n_cases_after_end" in info:
-            lines.append(f"<b>Case yang memiliki event pada/setelah {info['end'].date()}:</b> "
-                         f"{info['n_cases_after_end']:,} dari {after['n_cases']:,} case")
-        if info.get("n_non_numeric"):
-            lines.append(f"{info['n_non_numeric']:,} case bernilai non-numerik diabaikan.")
-        if info.get("tie_note"):
-            lines.append(esc(info["tie_note"]))
-        self.lbl_rule.setText("<br>".join(lines))
-
         self.act_model.set_frame(acts.round({"pct_cases": 2}))
         self.ev_model.set_frame(res.df)
-        var = info.get("variants")
-        self.var_model.set_frame(var.round({"pct": 2}) if isinstance(var, pd.DataFrame)
-                                 else pd.DataFrame())
+        self.var_model.set_frame(
+            variants.round({"pct": 2}) if isinstance(variants, pd.DataFrame) and not variants.empty
+            else pd.DataFrame(columns=["rank", "n_cases", "pct", "variant"])
+        )
         self.txt_an.clear()
         self.lbl_status.setText("Filter selesai. Lihat tab hasil di bawah.")
         self._update_enabled()
