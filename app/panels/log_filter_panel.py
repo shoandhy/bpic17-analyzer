@@ -16,6 +16,7 @@ from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
+    QCompleter,
     QDateEdit,
     QDoubleSpinBox,
     QFileDialog,
@@ -227,8 +228,13 @@ class LogFilterPanel(BasePanel):
         self.cmb_act_match.addItem("Berawalan (prefix)", "prefix")
         self.cmb_act_match.addItem("Sama persis", "equals")
         self.txt_act_pattern = _combo()
-        # Tanpa auto-complete: mengetik awalan "A_" tidak boleh berubah jadi nama aktivitas.
-        self.txt_act_pattern.setCompleter(None)
+        # Saran nama aktivitas hanya untuk "Sama persis"; untuk prefix dimatikan agar
+        # mengetik "A_" tidak berubah jadi nama aktivitas.
+        self._act_completer = QCompleter(self.txt_act_pattern.model(), self)
+        self._act_completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        self._act_completer.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
+        self.cmb_act_match.currentIndexChanged.connect(self._sync_act_completer)
+        self._sync_act_completer()
         self.cmb_act_keep = QComboBox()
         self.cmb_act_keep.addItem("Pertahankan event yang cocok", True)
         self.cmb_act_keep.addItem("Buang event yang cocok", False)
@@ -280,6 +286,10 @@ class LogFilterPanel(BasePanel):
         self.spn_k.setRange(1, 100000)
         self.spn_k.setValue(5)
         self.stack.addWidget(self._page(("Jumlah variant teratas (k):", self.spn_k)))
+
+    def _sync_act_completer(self, *_args) -> None:
+        exact = self.cmb_act_match.currentData() == "equals"
+        self.txt_act_pattern.setCompleter(self._act_completer if exact else None)
 
     def _build_analysis_tab(self) -> QWidget:
         w = QWidget()
